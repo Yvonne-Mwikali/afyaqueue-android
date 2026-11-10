@@ -1,0 +1,16 @@
+.gradle/
+build/
+/app/build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+captures/
+.externalNativeBuild/
+.cxx/
+# Firebase Android config (project-specific; add it locally, see README)
+app/google-services.json
+# Firebase Admin keys never belong in the app
+*service-account*.json
+*-firebase-adminsdk-*.json
+.kotlin/
