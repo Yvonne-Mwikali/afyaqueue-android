@@ -1,16 +1,17 @@
 package com.afyaqueue.app.ui.doctor
 
+import com.afyaqueue.app.ui.components.EmptyState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Campaign
-import androidx.compose.material.icons.rounded.EventAvailable
-import androidx.compose.material.icons.rounded.EventBusy
-import androidx.compose.material.icons.rounded.FormatListNumbered
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -20,43 +21,63 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.afyaqueue.app.domain.model.AbsenceKind
 import com.afyaqueue.app.domain.model.Membership
 import com.afyaqueue.app.domain.model.initialsFrom
 import com.afyaqueue.app.domain.usecase.Dates
+import com.afyaqueue.app.domain.usecase.Weekdays
 import com.afyaqueue.app.domain.usecase.QueueRules
 import com.afyaqueue.app.domain.usecase.StaffViews
 import com.afyaqueue.app.domain.usecase.TimeOff
 import com.afyaqueue.app.ui.common.AreaChrome
 import com.afyaqueue.app.ui.common.Load
 import com.afyaqueue.app.ui.common.container
-import com.afyaqueue.app.ui.components.AfyaCard
 import com.afyaqueue.app.ui.components.AfyaScreen
 import com.afyaqueue.app.ui.components.AppTopBar
 import com.afyaqueue.app.ui.components.ChoiceChips
 import com.afyaqueue.app.ui.components.ConfirmDialog
-import com.afyaqueue.app.ui.components.EmptyState
 import com.afyaqueue.app.ui.components.LoadingState
 import com.afyaqueue.app.ui.components.MessageDialog
 import com.afyaqueue.app.ui.components.Note
-import com.afyaqueue.app.ui.components.PrimaryButton
 import com.afyaqueue.app.ui.components.SecondaryButton
 import com.afyaqueue.app.ui.components.SectionHeader
-import com.afyaqueue.app.ui.components.TextLink
+import com.afyaqueue.app.ui.components.pressable
 import com.afyaqueue.app.ui.staff.AccountSection
 import com.afyaqueue.app.ui.staff.AccountSummary
+import com.afyaqueue.app.ui.staff.CallNextButton
+import com.afyaqueue.app.ui.staff.CenteredNote
 import com.afyaqueue.app.ui.staff.MessageHost
+import com.afyaqueue.app.ui.staff.MutedParagraph
 import com.afyaqueue.app.ui.staff.OperableQueueRow
 import com.afyaqueue.app.ui.staff.QueueBoardViewModel
+import com.afyaqueue.app.ui.staff.RowStack
 import com.afyaqueue.app.ui.staff.StaffRow
 import com.afyaqueue.app.ui.staff.rememberQueueControls
 import com.afyaqueue.app.ui.staff.rowContext
 import com.afyaqueue.app.ui.staff.rowTime
 import com.afyaqueue.app.ui.theme.Afya
+import com.afyaqueue.app.ui.theme.AfyaShape
+import com.afyaqueue.app.ui.theme.AfyaType
+import com.afyaqueue.app.ui.theme.IconSize
+import com.afyaqueue.app.ui.theme.Mdi
+import com.afyaqueue.app.ui.theme.Sizes
 import com.afyaqueue.app.ui.theme.Spacing
 
-private val WEEKDAYS = listOf("Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday")
+
+/** "Dr. Njeri Mwangi" -> "Njeri Mwangi" for initials (reference: name.replace(/^Dr\.?\s+/, "")). */
+private fun withoutTitle(name: String) = name.replace(Regex("^Dr\\.?\\s+"), "")
+
+/** `rounded-2xl border border-border bg-surface`, no shadow. */
+@Composable
+private fun Modifier.outlinedTile(): Modifier = this
+    .fillMaxWidth()
+    .background(Afya.colors.surface, AfyaShape.tile)
+    .border(1.dp, Afya.colors.border, AfyaShape.tile)
 
 /** The doctor's appointments today (theirs only), with live queue status. */
 @Composable
@@ -67,26 +88,41 @@ fun DoctorTodayScreen(vm: QueueBoardViewModel, chrome: AreaChrome, onOpenQueue: 
     val rows = StaffViews.roster(s.visits, s.entries)
     val counts = StaffViews.counts(s.entries)
     AfyaScreen {
-        AppTopBar("${Dates.greeting()}, $name", chrome.initials, chrome.onBell, chrome.onProfile, subtitle = doctor?.specialty ?: "Your appointments today.")
+        AppTopBar("${Dates.greeting()}, $name 👋", chrome.initials, chrome.onBell, chrome.onProfile, subtitle = doctor?.specialty ?: "Your appointments today.")
         when {
-            vm.membership.doctorId == null -> Note("This account isn't linked to a doctor record yet. Please contact your hospital admin.")
+            vm.membership.doctorId == null -> MutedParagraph("This account isn't linked to a doctor record yet. Please contact your hospital admin.")
             s.loading || (!s.visitsLoaded && !s.visitsFailed) -> LoadingState("Loading your day")
-            s.error != null || s.visitsFailed -> Note("We couldn't load your appointments. Check your connection.", error = true)
-            rows.isEmpty() -> EmptyState(Icons.Rounded.EventAvailable, "No appointments are assigned to you today.")
+            s.error != null || s.visitsFailed -> MutedParagraph("We couldn't load your appointments. Check your connection.")
+            rows.isEmpty() -> EmptyState(Mdi.CalendarCheckOutline, "No appointments today", "Appointments assigned to you will appear here, and in My Queue once patients check in.")
             else -> {
                 if (counts.inQueue + counts.held > 0) {
-                    AfyaCard(onClick = onOpenQueue, padding = Spacing.md) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("${counts.waiting} waiting · ${counts.called} called · ${counts.held} held", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                            TextLink("My Queue", onOpenQueue)
+                    // Shortcut to My Queue, styled as the reference QueueSummaryCard.
+                    val shape = AfyaShape.card
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .pressable(shape, onClick = onOpenQueue)
+                            .background(Afya.colors.surface)
+                            .border(1.dp, Afya.colors.border, shape)
+                            .padding(horizontal = Spacing.lg, vertical = Spacing.md),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+                    ) {
+                        Icon(Mdi.AccountGroup, null, tint = Afya.colors.brandVivid, modifier = Modifier.size(IconSize.lg))
+                        Column(Modifier.weight(1f)) {
+                            Text("My Queue", style = AfyaType.eyebrow, color = Afya.colors.brandText)
+                            Text("${counts.waiting} waiting · ${counts.called} called · ${counts.held} held", style = AfyaType.supporting, color = Afya.colors.muted)
                         }
+                        Icon(Mdi.ChevronRight, null, tint = Afya.colors.muted, modifier = Modifier.size(IconSize.md))
                     }
                 }
-                rows.forEach { row ->
-                    StaffRow(
-                        row.queueNumber, row.patientName, rowContext(s.serviceName(row.visit.serviceId), doctor?.name),
-                        rowTime(row.visit.scheduledAt), row.status,
-                    )
+                RowStack {
+                    rows.forEach { row ->
+                        StaffRow(
+                            row.queueNumber, row.patientName, rowContext(s.serviceName(row.visit.serviceId), doctor?.name),
+                            rowTime(row.visit.scheduledAt), row.status,
+                        )
+                    }
                 }
             }
         }
@@ -108,21 +144,22 @@ fun DoctorQueueScreen(vm: QueueBoardViewModel, chrome: AreaChrome) {
     MessageHost(s.message, vm::consumeMessage) {
         AfyaScreen(
             footer = {
-                PrimaryButton(
-                    if (s.busy == "next:mine") "Calling…" else "Call Next", { vm.callNextOfMine() }, icon = Icons.Rounded.Campaign,
-                    enabled = waiting.isNotEmpty() && s.busy == null, loading = s.busy == "next:mine",
+                CallNextButton(
+                    calling = s.busy == "next:mine", enabled = waiting.isNotEmpty() && s.busy == null,
+                    nobodyHint = "Nobody is waiting for you", onClick = { vm.callNextOfMine() }, waitingCount = waiting.size,
                 )
-                if (waiting.isEmpty()) Note("Nobody is waiting for you", Modifier.fillMaxWidth())
             },
         ) {
             AppTopBar("My Queue", chrome.initials, chrome.onBell, chrome.onProfile, subtitle = "Patients checked in for you today.", large = true)
             Note("${counts.waiting} waiting · ${counts.called} called · ${counts.held} held · ${counts.inService} in service · ${counts.completed} done")
             when {
-                vm.membership.doctorId == null -> Note("This account isn't linked to a doctor record yet. Please contact your hospital admin.")
+                vm.membership.doctorId == null -> MutedParagraph("This account isn't linked to a doctor record yet. Please contact your hospital admin.")
                 s.loading -> LoadingState("Loading your queue")
-                s.error != null -> Note("We couldn't load your queue. Check your connection.", error = true)
-                active.isEmpty() -> EmptyState(Icons.Rounded.FormatListNumbered, "Nobody is waiting for you right now.")
-                else -> active.forEach { e -> OperableQueueRow(e, s.context(e), controls, busy = s.busy == e.id, enabled = s.busy == null) }
+                s.error != null -> MutedParagraph("We couldn't load your queue. Check your connection.")
+                active.isEmpty() -> CenteredNote("Nobody is waiting for you right now.")
+                else -> RowStack {
+                    active.forEach { e -> OperableQueueRow(e, s.context(e), controls, busy = s.busy == e.id, enabled = s.busy == null) }
+                }
             }
         }
     }
@@ -147,50 +184,72 @@ fun DoctorScheduleScreen(vm: DoctorScheduleViewModel, chrome: AreaChrome) {
         AppTopBar("Schedule", chrome.initials, chrome.onBell, chrome.onProfile, subtitle = "Your weekly hours and time off.", large = true)
         when (val l = state) {
             Load.Loading -> LoadingState("Loading your schedule")
-            is Load.Failed -> Note(l.message, error = true)
+            is Load.Failed -> MutedParagraph(l.message)
             is Load.Ready -> {
-                SectionHeader("Weekly hours")
-                val byDay = l.value.windows.groupBy { it.dayOfWeek }.toSortedMap()
-                if (byDay.isEmpty()) {
-                    Note("No weekly hours are set. Patients can't book you until the hospital adds them.")
-                } else {
-                    AfyaCard(padding = Spacing.md) {
-                        byDay.forEach { (d, windows) ->
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(WEEKDAYS.getOrElse(d) { "Day $d" }, style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    windows.joinToString(", ") { "${Dates.minutesLabel(it.startMinutes)}–${Dates.minutesLabel(it.endMinutes)}" },
-                                    style = MaterialTheme.typography.bodyMedium, color = Afya.colors.muted,
-                                )
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                    SectionHeader("Weekly hours")
+                    val byDay = l.value.windows.groupBy { it.dayOfWeek }.toSortedMap()
+                    if (byDay.isEmpty()) {
+                        Note("No weekly hours are set. Patients can't book you until the hospital adds them.")
+                    } else {
+                        Column(
+                            Modifier.outlinedTile().padding(horizontal = Spacing.lg, vertical = Spacing.md),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            byDay.forEach { (d, windows) ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
+                                    Text(if (Weekdays.isValid(d)) Weekdays.name(d) else "Day $d", style = AfyaType.bodyStrong, color = Afya.colors.foreground, modifier = Modifier.weight(1f))
+                                    Text(
+                                        windows.sortedBy { it.startMinutes }.joinToString(", ") { "${Dates.minutesLabel(it.startMinutes)}–${Dates.minutesLabel(it.endMinutes)}" },
+                                        style = AfyaType.supporting, color = Afya.colors.muted,
+                                    )
+                                }
                             }
                         }
                     }
+                    Text("Weekly hours are managed by the hospital.", style = AfyaType.caption, color = Afya.colors.muted)
                 }
-                Note("Weekly hours are managed by the hospital.")
 
-                SectionHeader("Time off")
-                if (l.value.absences.isEmpty()) Note("No time off planned.")
-                l.value.absences.forEach { a ->
-                    AfyaCard(padding = Spacing.md) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
-                            Icon(Icons.Rounded.EventBusy, null, tint = Afya.colors.brandVivid)
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                    SectionHeader("Time off")
+                    if (l.value.absences.isEmpty()) Note("No time off planned.")
+                    l.value.absences.forEach { a ->
+                        Row(
+                            Modifier.outlinedTile().padding(horizontal = Spacing.lg, vertical = Spacing.itemGap),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+                        ) {
                             Column(Modifier.weight(1f)) {
-                                Text(TimeOff.label(a), style = MaterialTheme.typography.titleSmall)
-                                Text(a.kind.label, style = MaterialTheme.typography.bodySmall, color = Afya.colors.muted)
+                                Text(TimeOff.label(a), style = AfyaType.bodyStrong, color = Afya.colors.foreground)
+                                Text(a.kind.label, style = AfyaType.supporting, color = Afya.colors.muted)
                             }
                             if (TimeOff.doctorCanRemove(a)) {
-                                androidx.compose.material3.TextButton(onClick = { removing = a }, enabled = !busy) {
-                                    Text("Remove", color = Afya.colors.danger)
+                                // HeroUI ghost sm, danger label.
+                                Box(
+                                    Modifier
+                                        .heightIn(min = Sizes.buttonSmall)
+                                        .pressable(AfyaShape.buttonPill, enabled = !busy) { removing = a }
+                                        .padding(horizontal = Spacing.md)
+                                        .semantics { contentDescription = "Remove time off on ${TimeOff.label(a)}" },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        "Remove",
+                                        style = AfyaType.supporting.copy(fontWeight = FontWeight.Medium),
+                                        color = if (busy) Afya.colors.muted else Afya.colors.danger,
+                                    )
                                 }
                             }
                         }
                     }
                 }
 
-                SectionHeader("Add time off")
-                ChoiceChips(days.map { it.toString() to Dates.shortDate(it) }, day, { day = it })
-                ChoiceChips(AbsenceKind.entries.map { it to it.label }, kind, { kind = it })
-                SecondaryButton(if (busy) "Saving…" else "Add whole day off", { vm.addDayOff(java.time.LocalDate.parse(day), kind) }, enabled = !busy)
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
+                    SectionHeader("Add time off")
+                    ChoiceChips(days.map { it.toString() to Dates.shortDate(it) }, day, { day = it })
+                    ChoiceChips(AbsenceKind.entries.map { it to it.label }, kind, { kind = it })
+                    SecondaryButton(if (busy) "Saving…" else "Add whole day off", { vm.addDayOff(java.time.LocalDate.parse(day), kind) }, enabled = !busy)
+                }
             }
         }
     }
@@ -209,7 +268,7 @@ fun DoctorProfileScreen(vm: DoctorScheduleViewModel, membership: Membership, chr
     val label = listOf("Doctor", hospital).filter { it.isNotBlank() }.joinToString(" · ")
     AfyaScreen {
         AppTopBar("Profile", chrome.initials, chrome.onBell, null, large = true)
-        AccountSummary(initialsFrom(name, s.user?.email.orEmpty()), name, doctor?.specialty ?: s.user?.email.orEmpty(), label)
+        AccountSummary(initialsFrom(withoutTitle(name), s.user?.email.orEmpty()), name, doctor?.specialty ?: s.user?.email.orEmpty(), label)
         AccountSection(label)
     }
 }

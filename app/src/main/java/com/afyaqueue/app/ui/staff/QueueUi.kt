@@ -2,7 +2,6 @@ package com.afyaqueue.app.ui.staff
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,17 +11,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.Phone
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +30,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.afyaqueue.app.domain.model.Membership
@@ -52,10 +47,16 @@ import com.afyaqueue.app.ui.common.container
 import com.afyaqueue.app.ui.components.AfyaSheet
 import com.afyaqueue.app.ui.components.ConfirmDialog
 import com.afyaqueue.app.ui.components.MessageDialog
-import com.afyaqueue.app.ui.components.SheetAction
 import com.afyaqueue.app.ui.components.StatusPill
 import com.afyaqueue.app.ui.components.Tone
+import com.afyaqueue.app.ui.components.pressable
 import com.afyaqueue.app.ui.theme.Afya
+import com.afyaqueue.app.ui.theme.AfyaShape
+import com.afyaqueue.app.ui.theme.AfyaType
+import com.afyaqueue.app.ui.theme.IconSize
+import com.afyaqueue.app.ui.theme.Mdi
+import com.afyaqueue.app.ui.theme.Radius
+import com.afyaqueue.app.ui.theme.Sizes
 import com.afyaqueue.app.ui.theme.Spacing
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -88,24 +89,50 @@ fun callNote(entry: StaffQueueEntry, now: Instant = Instant.now()): String? {
 
 fun StaffQueueEntry.callTarget() = CallTarget(appointmentId, id, queueNumber, patientId, patientName, patientPhone)
 
-/** Queue number in a peach tile ("–" before check-in). */
+/** Queue number in a peach tile ("–" before check-in): size-10 rounded-xl bg-brand-subtle. */
 @Composable
 fun QueueNumberBadge(number: Int?) {
     Box(
         Modifier
-            .size(40.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(Afya.colors.brandSubtle)
+            .size(Sizes.tileSmall)
+            .background(Afya.colors.brandSubtle, AfyaShape.tileSmall)
             .semantics { contentDescription = if (number == null) "No queue number yet" else "Number $number" },
         contentAlignment = Alignment.Center,
     ) {
-        Text(number?.toString() ?: "–", style = MaterialTheme.typography.titleSmall, color = Afya.colors.onBrandSubtle)
+        Text(
+            number?.toString() ?: "–",
+            style = AfyaType.body.copy(fontWeight = FontWeight.Bold),
+            color = Afya.colors.onBrandSubtle,
+        )
+    }
+}
+
+/** HeroUI secondary sm button (the row's likeliest next step). */
+@Composable
+private fun RowActionButton(label: String, onClick: () -> Unit, enabled: Boolean, description: String) {
+    val shape = AfyaShape.buttonPill
+    Box(
+        Modifier
+            .heightIn(min = Sizes.buttonSmall)
+            .pressable(shape, enabled = enabled, onClick = onClick)
+            .background(Afya.colors.defaultFill)
+            .padding(horizontal = Spacing.md)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            style = AfyaType.supporting.copy(fontWeight = FontWeight.Medium),
+            color = if (enabled) Afya.colors.accentSoftForeground else Afya.colors.muted,
+            maxLines = 1,
+        )
     }
 }
 
 /**
  * One patient in a staff list: number tile, name, context, status and time,
- * an optional primary action and "⋯" for the rest (reference: StaffQueueRow).
+ * an optional primary action and "⋯" for the rest (reference: StaffQueueRow,
+ * `rounded-2xl border bg-surface px-3 py-2.5`, no shadow).
  */
 @Composable
 fun StaffRow(
@@ -123,44 +150,57 @@ fun StaffRow(
     onClick: (() -> Unit)? = null,
 ) {
     val (label, tone) = staffStatus(status)
-    val shape = RoundedCornerShape(16.dp)
+    val shape = AfyaShape.tile
+    val display = name.ifBlank { "Patient" }
+    val numberLabel = if (queueNumber == null) "No queue number yet" else "Number $queueNumber"
+    val hasAction = actionLabel != null && onAction != null
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(MaterialTheme.colorScheme.surface)
+            .then(
+                when {
+                    onClick != null -> Modifier
+                        .pressable(shape, pressedScale = 0.99f, onClick = onClick)
+                        .semantics { contentDescription = "$display, $label, $time" }
+                    !hasAction && onMore == null -> Modifier
+                        .clip(shape)
+                        .semantics(mergeDescendants = true) { contentDescription = "$numberLabel, $display, $context, $label, $time" }
+                    else -> Modifier.clip(shape)
+                }
+            )
+            .background(Afya.colors.surface)
             .border(1.dp, Afya.colors.border, shape)
-            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
-            .padding(horizontal = Spacing.md, vertical = 10.dp),
+            .padding(horizontal = Spacing.md, vertical = Spacing.itemGap),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.md),
     ) {
         QueueNumberBadge(queueNumber)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(name.ifBlank { "Patient" }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(context, style = MaterialTheme.typography.bodySmall, color = Afya.colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (note != null) Text(note, style = MaterialTheme.typography.bodySmall, color = Afya.colors.brandText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.xxs)) {
+            Text(display, style = AfyaType.bodyStrong, color = Afya.colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(context, style = AfyaType.supporting, color = Afya.colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (note != null) Text(note, style = AfyaType.caption, color = Afya.colors.brandText, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
             StatusPill(label, tone)
-            if (time.isNotBlank()) Text(time, style = MaterialTheme.typography.bodySmall, color = Afya.colors.muted)
+            if (time.isNotBlank()) Text(time, style = AfyaType.caption, color = Afya.colors.muted)
         }
-        if (actionLabel != null && onAction != null) {
-            FilledTonalButton(
-                onClick = onAction,
+        if (hasAction) {
+            RowActionButton(
+                if (actionBusy) "…" else actionLabel!!, onAction!!,
                 enabled = actionEnabled && !actionBusy,
-                modifier = Modifier.heightIn(min = 40.dp),
-                contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
-                shape = RoundedCornerShape(20.dp),
-                colors = ButtonDefaults.filledTonalButtonColors(containerColor = Afya.colors.brandSubtle, contentColor = Afya.colors.onBrandSubtle),
-            ) {
-                if (actionBusy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Afya.colors.onBrandSubtle)
-                else Text(actionLabel, style = MaterialTheme.typography.labelMedium, maxLines = 1)
-            }
+                description = "$actionLabel for ${numberLabel.lowercase()}, $display",
+            )
         }
         if (onMore != null) {
-            IconButton(onClick = onMore, modifier = Modifier.semantics { contentDescription = "More actions for ${name.ifBlank { "patient" }}" }) {
-                Icon(Icons.Rounded.MoreHoriz, null)
+            // HeroUI ghost, icon-only, sm.
+            Box(
+                Modifier
+                    .size(Sizes.buttonSmall)
+                    .pressable(AfyaShape.buttonPill, pressedScale = 0.94f, onClick = onMore)
+                    .semantics { contentDescription = "More actions for ${numberLabel.lowercase()}, $display" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Mdi.DotsHorizontal, null, tint = Afya.colors.foreground, modifier = Modifier.size(IconSize.md))
             }
         }
     }
@@ -235,49 +275,71 @@ fun rememberQueueControls(membership: Membership, onAction: (StaffQueueEntry, Qu
                     description = if (entry.callCount > 1) "Called ${entry.callCount} times" else null,
                 ) {
                     // A phone call only: the queue doesn't change.
+                    val hasPhone = entry.patientPhone.isNotBlank()
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
+                            .heightIn(min = Sizes.row)
+                            .pressable(AfyaShape.tile, pressedScale = 0.99f) { menuFor = null; caller.call(entry.callTarget()) }
                             .background(Afya.colors.brandSubtle)
-                            .clickable(role = Role.Button) { menuFor = null; caller.call(entry.callTarget()) }
-                            .padding(horizontal = Spacing.lg, vertical = Spacing.md)
-                            .semantics { contentDescription = if (entry.patientPhone.isNotBlank()) "Call patient on ${entry.patientPhone}. Opens your phone's dialer; the queue doesn't change." else "Call patient. No phone number on file" },
+                            .padding(horizontal = Spacing.lg, vertical = Spacing.sm)
+                            .semantics { contentDescription = if (hasPhone) "Call patient on ${entry.patientPhone}. Opens your phone's dialer; the queue doesn't change." else "Call patient. No phone number on file" },
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Spacing.md),
                     ) {
-                        Icon(Icons.Rounded.Phone, null, tint = if (entry.patientPhone.isNotBlank()) Afya.colors.brandVivid else Afya.colors.muted)
-                        Column {
-                            Text("Call patient", style = MaterialTheme.typography.titleSmall)
-                            Text(entry.patientPhone.ifBlank { "No phone number on file" }, style = MaterialTheme.typography.bodySmall, color = Afya.colors.muted)
+                        Icon(Mdi.PhoneOutline, null, tint = if (hasPhone) Afya.colors.brandVivid else Afya.colors.muted, modifier = Modifier.size(IconSize.md))
+                        Column(Modifier.weight(1f)) {
+                            Text("Call patient", style = AfyaType.bodyStrong, color = Afya.colors.foreground)
+                            Text(entry.patientPhone.ifBlank { "No phone number on file" }, style = AfyaType.caption, color = Afya.colors.muted)
                         }
                     }
-                    secondary.forEach { action ->
-                        SheetAction(action.label, { menuFor = null; run(entry, action) }, destructive = action == QueueAction.NoShow)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        secondary.forEach { action ->
+                            QueueSheetAction(action.label, destructive = action == QueueAction.NoShow) { menuFor = null; run(entry, action) }
+                        }
                     }
                 }
             }
             holding?.let { entry ->
                 var reason by remember(entry.id) { mutableStateOf(HoldReason.NotPresent) }
-                androidx.compose.material3.AlertDialog(
+                val c = Afya.colors
+                AlertDialog(
                     onDismissRequest = { holding = null },
-                    title = { Text("Put #${entry.queueNumber} on hold?") },
+                    containerColor = c.overlay,
+                    titleContentColor = c.foreground,
+                    textContentColor = c.muted,
+                    shape = RoundedCornerShape(Radius.xxxxl),
+                    tonalElevation = 0.dp,
+                    title = { Text("Put #${entry.queueNumber} on hold?", style = AfyaType.cardPrimary) },
                     text = {
-                        Column {
-                            Text("Their number is kept; others are called meanwhile.", style = MaterialTheme.typography.bodyMedium, color = Afya.colors.muted)
+                        Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                            Text("Their number is kept; others are called meanwhile.", style = AfyaType.supporting, color = c.muted)
                             HoldReason.entries.forEach { r ->
                                 Row(
-                                    Modifier.fillMaxWidth().clickable(role = Role.RadioButton) { reason = r },
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .pressable(AfyaShape.tile, role = Role.RadioButton, pressedScale = 0.99f) { reason = r },
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    RadioButton(selected = reason == r, onClick = { reason = r })
-                                    Text(r.label)
+                                    RadioButton(
+                                        selected = reason == r, onClick = null,
+                                        colors = RadioButtonDefaults.colors(selectedColor = c.brandVivid, unselectedColor = c.muted),
+                                    )
+                                    Text(r.label, style = AfyaType.detail, color = c.foreground)
                                 }
                             }
                         }
                     },
-                    confirmButton = { androidx.compose.material3.TextButton(onClick = { holding = null; onAction(entry, QueueAction.Hold, reason) }) { Text("Put on Hold") } },
-                    dismissButton = { androidx.compose.material3.TextButton(onClick = { holding = null }) { Text("Cancel") } },
+                    confirmButton = {
+                        TextButton(onClick = { holding = null; onAction(entry, QueueAction.Hold, reason) }) {
+                            Text("Put on Hold", style = AfyaType.button, color = c.brandText)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { holding = null }) {
+                            Text("Cancel", style = AfyaType.button.copy(fontWeight = FontWeight.Medium), color = c.foreground)
+                        }
+                    },
                 )
             }
             noShow?.let { entry ->
@@ -290,6 +352,23 @@ fun rememberQueueControls(membership: Membership, onAction: (StaffQueueEntry, Qu
             }
         },
     )
+}
+
+/** A secondary queue action in the "⋯" sheet: `min-h-12 rounded-2xl border px-4`, semibold label. */
+@Composable
+private fun QueueSheetAction(label: String, destructive: Boolean, onClick: () -> Unit) {
+    val shape = AfyaShape.tile
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = Sizes.button)
+            .pressable(shape, pressedScale = 0.99f, onClick = onClick)
+            .border(1.dp, Afya.colors.border, shape)
+            .padding(horizontal = Spacing.lg),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Text(label, style = AfyaType.bodyStrong, color = if (destructive) Afya.colors.danger else Afya.colors.foreground)
+    }
 }
 
 /** Row text: service · doctor (or Any available doctor) and the appointment time. */

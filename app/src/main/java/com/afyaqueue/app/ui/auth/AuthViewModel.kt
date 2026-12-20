@@ -3,7 +3,7 @@ package com.afyaqueue.app.ui.auth
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.afyaqueue.app.data.repository.AuthRepository
-import com.afyaqueue.app.domain.usecase.AppException
+import com.afyaqueue.app.domain.usecase.AuthErrors
 import com.afyaqueue.app.domain.usecase.AuthValidation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,10 +32,11 @@ class AuthViewModel(private val auth: AuthRepository) : ViewModel() {
             try {
                 block()
                 _state.value = _state.value.copy(busy = false)
-            } catch (e: AppException) {
-                _state.value = AuthUiState(error = e.message)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                _state.value = AuthUiState(error = "Something went wrong. Please try again.")
+                // Only auth/network wording reaches this screen (AuthErrors).
+                _state.value = AuthUiState(error = AuthErrors.message(e))
             }
         }
     }

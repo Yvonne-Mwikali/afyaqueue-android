@@ -7,6 +7,7 @@ import com.afyaqueue.app.data.repository.CatalogRepository
 import com.afyaqueue.app.data.repository.NotificationRepository
 import com.afyaqueue.app.domain.model.AppNotification
 import com.afyaqueue.app.domain.model.Appointment
+import com.afyaqueue.app.domain.usecase.InboxScope
 import com.afyaqueue.app.domain.usecase.NotificationRules
 import com.afyaqueue.app.domain.usecase.Reminders
 import com.afyaqueue.app.domain.usecase.Workspace
@@ -15,14 +16,15 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -56,8 +58,23 @@ class NotificationCenter(
     private val catalog: CatalogRepository,
     private val prefs: DevicePreferences,
 ) {
-    private val _inbox = MutableStateFlow(InboxState())
-    val inbox: StateFlow<InboxState> = _inbox.asStateFlow()
+    /** Everything addressed to the signed-in user (one subscription for all workspaces). */
+    private val _all = MutableStateFlow(InboxState())
+
+    /** The open workspace; null while choosing one (or signed out). */
+    private val inboxScope: StateFlow<InboxScope?> = session.state
+        .map { s -> s.area?.let { InboxScope(it, s.activeHospitalId) } }
+        .distinctUntilChanged()
+        .stateIn(scope, SharingStarted.Eagerly, null)
+
+    /**
+     * The inbox of the open workspace: what every bell, badge and the center
+     * show. Recomputed the moment the workspace changes, so a switch to
+     * Admin drops patient alerts immediately (no new query needed).
+     */
+    val inbox: StateFlow<InboxState> = combine(_all, inboxScope) { all, sc ->
+        all.copy(items = NotificationRules.scoped(all.items, sc))
+    }.stateIn(scope, SharingStarted.Eagerly, InboxState())
     private val retries = MutableStateFlow(0)
     private val syncLock = Mutex()
     /** Service names per hospital, for reminder wording. */
@@ -72,18 +89,20 @@ class NotificationCenter(
 
         scope.launch {
             combine(uid, retries) { id, _ -> id }.flatMapLatest { id ->
-                _inbox.value = InboxState(userId = id, loading = id != null)
+                _all.value = InboxState(userId = id, loading = id != null)
                 if (id == null) emptyFlow()
                 else repo.watchMine(id).map { InboxState(id, loading = false, items = it) }
                     .catch { emit(InboxState(id, loading = false, failed = true)) }
-            }.collect { _inbox.value = it }
+            }.collect { _all.value = it }
         }
 
         // Queue alerts: only notifications that arrive while the app runs, once each.
+        // Phone alerts follow the whole account (a patient's turn matters even
+        // while they're in their staff workspace); only the in-app inbox is scoped.
         var seen: MutableSet<String>? = null
         var seenFor: String? = null
         scope.launch {
-            combine(inbox, prefs.alerts) { box, alerts -> box to alerts }.collect { (box, alerts) ->
+            combine(_all, prefs.alerts) { box, alerts -> box to alerts }.collect { (box, alerts) ->
                 if (box.loading || box.failed || box.userId == null) return@collect
                 if (seen == null || seenFor != box.userId) {
                     // First load: everything already in the inbox is old news.
@@ -92,7 +111,7 @@ class NotificationCenter(
                 }
                 for (item in box.items) {
                     if (!seen!!.add(item.id)) continue
-                    if (alerts.queueAlerts && NotificationRules.alertable(item)) {
+                    if (alerts.queueAlerts && NotificationRules.alertable(item, session.state.value.memberships)) {
                         PhoneAlerts.show(context, PhoneAlerts.CHANNEL_QUEUE, item.id, item.title, item.body)
                     }
                 }
@@ -146,7 +165,8 @@ class NotificationCenter(
     suspend fun markRead(id: String) = repo.markRead(id)
 
     suspend fun markAllRead() {
-        val unread = _inbox.value.items.filter { !it.read }.map { it.id }
+        // Only what this workspace shows: other workspaces keep their unread items.
+        val unread = inbox.value.items.filter { !it.read }.map { it.id }
         if (unread.isNotEmpty()) repo.markAllRead(unread)
     }
 

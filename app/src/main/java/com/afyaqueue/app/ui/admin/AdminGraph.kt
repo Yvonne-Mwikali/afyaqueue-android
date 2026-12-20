@@ -1,12 +1,12 @@
 package com.afyaqueue.app.ui.admin
 
+import com.afyaqueue.app.ui.common.areaViewModel
 import androidx.compose.runtime.Composable
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.composable
 import com.afyaqueue.app.domain.model.Membership
 import com.afyaqueue.app.navigation.Routes
-import com.afyaqueue.app.ui.common.appViewModel
 
 /** Admin routes, pushed over the staff workspace (admins only). */
 internal object AdminRoutes {
@@ -28,7 +28,7 @@ internal object AdminRoutes {
 /** One admin ViewModel per hospital, shared by every admin screen. */
 @Composable
 internal fun adminViewModel(hospitalId: String): AdminViewModel =
-    appViewModel(key = "admin:$hospitalId") { AdminViewModel(it.admin, it.schedules, it.staffQueues, hospitalId) }
+    areaViewModel(key = "admin:$hospitalId") { AdminViewModel(it.admin, it.schedules, it.staffQueues, hospitalId) }
 
 fun NavGraphBuilder.adminGraph(nav: NavHostController, membership: Membership) {
     val hospitalId = membership.hospitalId

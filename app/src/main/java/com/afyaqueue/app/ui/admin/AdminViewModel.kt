@@ -6,7 +6,10 @@ import com.afyaqueue.app.data.repository.AdminRepository
 import com.afyaqueue.app.data.repository.DoctorAvailability
 import com.afyaqueue.app.data.repository.ScheduleRepository
 import com.afyaqueue.app.data.repository.StaffQueueRepository
+import com.afyaqueue.app.domain.model.Member
 import com.afyaqueue.app.domain.model.ScheduleWindow
+import com.afyaqueue.app.domain.usecase.MemberEdit
+import com.afyaqueue.app.domain.usecase.TeamRules
 import com.afyaqueue.app.domain.usecase.AppException
 import com.afyaqueue.app.domain.usecase.AuditEvent
 import com.afyaqueue.app.domain.usecase.Dates
@@ -105,4 +108,19 @@ class AdminViewModel(
     }
 
     fun fail(message: String) { _action.value = ActionState(error = message) }
+
+    /**
+     * Team → Edit: replaces this person's role/status at this hospital
+     * (one membership, updated in place). Planned against the live doctor
+     * records and invitations; problems surface as the action error.
+     */
+    fun editMember(member: Member, edit: MemberEdit, me: String?, doneMessage: String? = null, then: () -> Unit = {}) =
+        launchAction(doneMessage, then) {
+            val plan = TeamRules.planEdit(member, edit, doctors.value.value.orEmpty(), invites.value.value.orEmpty(), me, admin::newRecordId)
+            admin.applyMemberChange(hospitalId, plan)
+        }
+
+    /** Activate / Deactivate: role and doctor record unchanged. */
+    fun setMemberActive(member: Member, active: Boolean, me: String?, then: () -> Unit = {}) =
+        launchAction(null, then) { admin.applyMemberChange(hospitalId, TeamRules.planStatus(member, active, me)) }
 }

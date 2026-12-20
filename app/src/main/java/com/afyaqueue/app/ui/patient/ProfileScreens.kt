@@ -4,23 +4,15 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Phone
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -32,6 +24,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -46,6 +41,7 @@ import com.afyaqueue.app.ui.common.container
 import com.afyaqueue.app.ui.components.AfyaScreen
 import com.afyaqueue.app.ui.components.AfyaSheet
 import com.afyaqueue.app.ui.components.AppTopBar
+import com.afyaqueue.app.ui.components.ConfirmDialog
 import com.afyaqueue.app.ui.components.FormField
 import com.afyaqueue.app.ui.components.GroupedList
 import com.afyaqueue.app.ui.components.InitialsAvatar
@@ -55,12 +51,17 @@ import com.afyaqueue.app.ui.components.Note
 import com.afyaqueue.app.ui.components.PrimaryButton
 import com.afyaqueue.app.ui.components.RowDivider
 import com.afyaqueue.app.ui.components.ScreenHeader
+import com.afyaqueue.app.ui.components.SheetAction
+import com.afyaqueue.app.ui.components.pressable
 import com.afyaqueue.app.ui.components.ValueRow
 import com.afyaqueue.app.ui.root.HospitalList
 import com.afyaqueue.app.ui.theme.Afya
+import com.afyaqueue.app.ui.theme.AfyaType
+import com.afyaqueue.app.ui.theme.Sizes
 import com.afyaqueue.app.ui.theme.Spacing
 import com.afyaqueue.app.ui.theme.ThemeMode
 import kotlinx.coroutines.launch
+import com.afyaqueue.app.ui.theme.Mdi
 
 fun ThemeMode.label() = when (this) {
     ThemeMode.System -> "System"
@@ -99,24 +100,50 @@ fun AskNotificationPermissionOnce() {
     LaunchedEffect(Unit) { if (alerts.queueAlerts || alerts.appointmentReminders) ask() }
 }
 
+/** A phone-alert switch row (HeroUI ListGroup item with a Switch suffix). */
 @Composable
 private fun ToggleRow(title: String, description: String, value: Boolean, onChange: (Boolean) -> Unit) {
+    val c = Afya.colors
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .clickable(role = Role.Switch) { onChange(!value) }
-            .padding(horizontal = Spacing.lg, vertical = Spacing.md),
+            .heightIn(min = Sizes.row)
+            .pressable(role = Role.Switch, pressedScale = 0.99f) { onChange(!value) }
+            .padding(horizontal = Spacing.lg, vertical = Spacing.md)
+            .semantics(mergeDescendants = true) { contentDescription = title },
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.md),
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
-            Text(description, style = MaterialTheme.typography.bodySmall, color = Afya.colors.muted)
+            Text(title, style = AfyaType.rowTitle, color = c.foreground)
+            Text(description, style = AfyaType.supportingTight, color = c.muted)
         }
         Switch(
             checked = value, onCheckedChange = onChange,
-            colors = SwitchDefaults.colors(checkedTrackColor = Afya.colors.brandVivid),
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = c.onAccent,
+                checkedTrackColor = c.accent,
+                checkedBorderColor = c.accent,
+                uncheckedThumbColor = c.surface,
+                uncheckedTrackColor = c.defaultFill,
+                uncheckedBorderColor = c.defaultFill,
+            ),
         )
+    }
+}
+
+/** Danger-titled action row without a chevron (reference "Log out" item). */
+@Composable
+private fun DangerRow(title: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = Sizes.row)
+            .pressable(pressedScale = 0.99f, onClick = onClick)
+            .padding(Spacing.lg),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, style = AfyaType.rowTitle, color = Afya.colors.danger)
     }
 }
 
@@ -143,15 +170,16 @@ fun PatientProfileScreen(nav: NavHostController, chrome: AreaChrome) {
 
     AfyaScreen {
         AppTopBar("Profile", chrome.initials, chrome.onBell, null, large = true)
+        // Compact summary.
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
-            InitialsAvatar(initials.ifBlank { "•" }, size = 56.dp)
-            Column {
-                Text(name.ifBlank { "Your account" }, style = MaterialTheme.typography.titleMedium)
-                Note(email)
+            InitialsAvatar(initials.ifBlank { "•" }, size = Sizes.avatarLarge)
+            Column(Modifier.weight(1f)) {
+                Text(name.ifBlank { "Your account" }, style = AfyaType.sectionTitle, color = Afya.colors.foreground)
+                Text(email, style = AfyaType.supporting, color = Afya.colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         if (state.profile == null) {
-            Note("Your profile details aren't available yet.")
+            Text("Your profile details aren't available yet.", style = AfyaType.supporting, color = Afya.colors.muted)
         } else {
             GroupedList("Personal Information") {
                 ValueRow("Full name", name)
@@ -185,37 +213,34 @@ fun PatientProfileScreen(nav: NavHostController, chrome: AreaChrome) {
             ListRow("Register a Hospital / Clinic", onClick = { nav.navigate(PatientRoutes.REGISTER_HOSPITAL) })
         }
         GroupedList("Account") {
-            ListRow("Log out", titleColor = Afya.colors.danger, onClick = { confirmLogout = true })
+            DangerRow("Log out") { confirmLogout = true }
         }
     }
 
     if (appearanceOpen) {
+        // System / Light / Dark: applies on tap and closes.
         AfyaSheet("Appearance", { appearanceOpen = false }) {
-            ThemeMode.entries.forEach { mode ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clickable(role = Role.RadioButton) { scope.launch { c.prefs.setTheme(mode) }; appearanceOpen = false }
-                        .padding(vertical = Spacing.xs),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RadioButton(selected = mode == theme, onClick = null)
-                    Column(Modifier.padding(start = Spacing.sm)) {
-                        Text(mode.label(), style = MaterialTheme.typography.titleSmall)
-                        Text(mode.description(), style = MaterialTheme.typography.bodySmall, color = Afya.colors.muted)
-                    }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                ThemeMode.entries.forEach { mode ->
+                    SheetAction(
+                        mode.label(),
+                        { scope.launch { c.prefs.setTheme(mode) }; appearanceOpen = false },
+                        description = mode.description(),
+                        selected = mode == theme,
+                    )
                 }
             }
         }
     }
     if (editing) EditProfileSheet(name, state.profile?.phone.orEmpty()) { editing = false }
     if (confirmLogout) {
-        AlertDialog(
-            onDismissRequest = { confirmLogout = false },
-            title = { Text("Log out of AfyaQueue?") },
-            text = { Text("You'll need to sign in again to book or check in.") },
-            confirmButton = { TextButton(onClick = { confirmLogout = false; session.signOut() }) { Text("Log out", color = Afya.colors.danger) } },
-            dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text("Stay signed in") } },
+        ConfirmDialog(
+            title = "Log out of AfyaQueue?",
+            message = "You'll need to sign in again to book or check in.",
+            confirmLabel = "Log out",
+            onConfirm = { session.signOut() },
+            onDismiss = { confirmLogout = false },
+            dismissLabel = "Stay signed in",
         )
     }
     dialog?.let { (t, m) -> MessageDialog(t, m) { dialog = null } }
@@ -235,8 +260,8 @@ private fun EditProfileSheet(currentName: String, currentPhone: String, onClose:
     var saving by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<String?>(null) }
     AfyaSheet("Edit details", onClose, description = "Hospitals see your name and callback number on new bookings.") {
-        FormField("Full name", fullName, { fullName = it; errors = errors - "name" }, Icons.Rounded.Person, error = errors["name"])
-        FormField("Phone", phone, { phone = it; errors = errors - "phone" }, Icons.Rounded.Phone, keyboardType = KeyboardType.Phone, error = errors["phone"])
+        FormField("Full name", fullName, { fullName = it; errors = errors - "name" }, Mdi.AccountOutline, error = errors["name"])
+        FormField("Phone", phone, { phone = it; errors = errors - "phone" }, Mdi.PhoneOutline, keyboardType = KeyboardType.Phone, error = errors["phone"])
         failure?.let { Note(it, error = true) }
         PrimaryButton(if (saving) "Saving…" else "Save", {
             val problems = listOfNotNull(
@@ -263,9 +288,11 @@ private fun EditProfileSheet(currentName: String, currentPhone: String, onClose:
 fun HospitalPickerScreen(onBack: () -> Unit, onRegister: () -> Unit) {
     val session = container().session
     val state by session.state.collectAsStateWithLifecycle()
-    AfyaScreen(header = { ScreenHeader("Choose Hospital", onBack) }) {
-        Note("Services, doctors, booking and queues follow this hospital.")
+    AfyaScreen(header = { ScreenHeader("Choose hospital", onBack) }) {
+        Text("Services, doctors, booking and queues follow this hospital.", style = AfyaType.supporting, color = Afya.colors.muted)
         HospitalList(state, session, onChosen = onBack)
-        ListRow("Register a Hospital / Clinic", onClick = onRegister)
+        GroupedList {
+            ListRow("Register a Hospital / Clinic", onClick = onRegister)
+        }
     }
 }

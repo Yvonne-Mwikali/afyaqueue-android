@@ -1,9 +1,7 @@
 package com.afyaqueue.app.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,12 +11,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -27,107 +23,136 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.afyaqueue.app.ui.theme.Afya
+import com.afyaqueue.app.ui.theme.AfyaShape
+import com.afyaqueue.app.ui.theme.AfyaType
+import com.afyaqueue.app.ui.theme.IconSize
+import com.afyaqueue.app.ui.theme.Mdi
+import com.afyaqueue.app.ui.theme.Radius
+import com.afyaqueue.app.ui.theme.Sizes
 import com.afyaqueue.app.ui.theme.Spacing
 
-/** White card with a warm hairline (no heavy shadow): lists, details. */
+/**
+ * White card (reference: `rounded-3xl border border-border bg-surface p-4
+ * shadow-surface`): 18dp corners, warm hairline, soft lift in light mode.
+ */
 @Composable
 fun AfyaCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     padding: Dp = Spacing.lg,
+    elevated: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val shape = RoundedCornerShape(24.dp)
+    val shape = AfyaShape.card
     Column(
         modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(MaterialTheme.colorScheme.surface)
-            .border(BorderStroke(1.dp, Afya.colors.border), shape)
-            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .then(if (elevated) Modifier.surfaceShadow(shape) else Modifier)
+            .pressableIf(onClick, shape)
+            .background(Afya.colors.surface)
+            .border(1.dp, Afya.colors.border, shape)
             .padding(padding),
-        verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+        verticalArrangement = Arrangement.spacedBy(Spacing.md),
         content = content,
     )
 }
 
-/** The lead card: cream → peach gradient (next appointment, check-in summary). */
+/**
+ * The lead card (reference: `rounded-3xl bg-linear-to-r from-hero-from
+ * to-hero-to p-4`): cream → peach, no border.
+ */
 @Composable
 fun HeroCard(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     val c = Afya.colors
-    val shape = RoundedCornerShape(24.dp)
+    val shape = AfyaShape.card
     Column(
         modifier
             .fillMaxWidth()
-            .clip(shape)
+            .pressableIf(onClick, shape)
             .background(Brush.horizontalGradient(listOf(c.heroFrom, c.heroTo)))
-            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
             .padding(Spacing.lg),
         verticalArrangement = Arrangement.spacedBy(Spacing.md),
         content = content,
     )
 }
 
-/** Rounded peach tile holding an orange icon (services, cards). */
+/**
+ * Rounded-square tile with an outline icon (reference IconTile): warm
+ * cream → peach gradient and a vivid orange glyph, or the Oncology pink.
+ * 56dp (md, 28dp glyph) or 40dp (sm, 20dp glyph); other sizes scale.
+ */
 @Composable
-fun IconTile(icon: ImageVector, modifier: Modifier = Modifier, size: Dp = 44.dp, pink: Boolean = false) {
+fun IconTile(icon: ImageVector, modifier: Modifier = Modifier, size: Dp = Sizes.tileSmall, pink: Boolean = false) {
     val c = Afya.colors
+    val radius = if (size >= Sizes.tile) Radius.xxl else Radius.xl
     Box(
         modifier
             .size(size)
-            .clip(RoundedCornerShape(size * 0.3f))
-            .background(if (pink) c.tintPink else c.brandSubtle),
+            .background(
+                if (pink) Brush.linearGradient(listOf(c.tintPink, c.tintPink))
+                else Brush.linearGradient(listOf(c.tileFrom, c.tileTo)),
+                RoundedCornerShape(radius),
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = null, tint = if (pink) c.onTintPink else c.brandVivid, modifier = Modifier.size(size * 0.5f))
     }
 }
 
-/** Initials in a peach circle. */
+/** Initials avatar (HeroUI Avatar, soft accent): peach circle, orange initials. */
 @Composable
-fun InitialsAvatar(initials: String, size: Dp = 44.dp) {
+fun InitialsAvatar(initials: String, size: Dp = Sizes.avatar, ring: Boolean = false) {
+    val c = Afya.colors
     Box(
         Modifier
             .size(size)
-            .clip(CircleShape)
-            .background(Afya.colors.brandSubtle),
+            .background(c.brandSubtle, CircleShape)
+            .then(if (ring) Modifier.border(2.dp, c.brandSubtle, CircleShape) else Modifier),
         contentAlignment = Alignment.Center,
     ) {
-        Text(initials, style = MaterialTheme.typography.labelLarge, color = Afya.colors.onBrandSubtle)
+        Text(
+            initials,
+            style = (if (size >= Sizes.avatarLarge) AfyaType.cardPrimary else AfyaType.supporting).copy(fontWeight = FontWeight.SemiBold),
+            color = c.onBrandSubtle,
+        )
     }
 }
 
 enum class Tone { Neutral, Accent, Success, Warning, Muted, Danger }
 
-/** Status is never color alone: always a label. */
+/**
+ * The one status treatment (reference StatusText): a small dot plus short
+ * text, never a heavy pill. Status is never colour alone: always a label.
+ */
 @Composable
 fun StatusPill(text: String, tone: Tone = Tone.Neutral) {
     val c = Afya.colors
-    val (bg, fg) = when (tone) {
-        Tone.Accent -> c.brandSubtle to c.onBrandSubtle
-        Tone.Success -> c.success.copy(alpha = 0.14f) to c.success
-        Tone.Warning -> c.warning.copy(alpha = 0.18f) to (if (c.isDark) c.warning else Color(0xFF7A5300))
-        Tone.Danger -> c.danger.copy(alpha = 0.12f) to c.danger
-        Tone.Muted -> c.surfaceTertiary to c.muted
-        Tone.Neutral -> c.surfaceSecondary to MaterialTheme.colorScheme.onSurface
+    val (dot, fg) = when (tone) {
+        Tone.Accent -> c.brandVivid to c.brandText
+        Tone.Success -> c.success to c.success
+        Tone.Warning -> c.warning to c.foreground
+        Tone.Danger -> c.danger to c.danger
+        Tone.Muted -> c.separator to c.muted
+        Tone.Neutral -> c.muted to c.muted
     }
-    Text(
-        text,
-        style = MaterialTheme.typography.labelSmall,
-        color = fg,
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(bg)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-    )
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.size(6.dp).background(dot, CircleShape))
+        Text(text, style = AfyaType.caption.copy(fontWeight = FontWeight.Medium), color = fg, maxLines = 1)
+    }
 }
 
-/** A tappable list row: icon tile, title + subtitle, optional trailing, chevron. */
+/**
+ * A row (HeroUI ListGroup.Item): 16dp padding, optional icon tile, title
+ * (16 medium) and muted description, optional trailing, muted chevron
+ * when tappable.
+ */
 @Composable
 fun ListRow(
     title: String,
@@ -141,40 +166,54 @@ fun ListRow(
     Row(
         modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
-            .padding(horizontal = Spacing.lg, vertical = Spacing.md),
+            .heightIn(min = Sizes.row)
+            .pressableIf(onClick, pressedScale = 0.99f)
+            .padding(Spacing.lg),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.md),
     ) {
-        if (icon != null) IconTile(icon, size = 40.dp)
+        if (icon != null) IconTile(icon, size = Sizes.tileSmall)
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall, color = titleColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                title, style = AfyaType.rowTitle,
+                color = if (titleColor == Color.Unspecified) Afya.colors.foreground else titleColor,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
             if (!subtitle.isNullOrBlank()) {
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Afya.colors.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, style = AfyaType.supportingTight, color = Afya.colors.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
         trailing?.invoke()
         if (onClick != null) {
-            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = Afya.colors.brandVivid)
+            Icon(Mdi.ChevronRight, contentDescription = null, tint = Afya.colors.muted, modifier = Modifier.size(IconSize.md))
         }
     }
 }
 
-/** A grouped list (Settings style): hairline outline, rows separated. */
+/**
+ * Section label and a quiet grouped list (reference profile Group): 14
+ * semibold muted label, hairline outline, no shadow.
+ */
 @Composable
 fun GroupedList(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
         if (title != null) {
-            Text(title, style = MaterialTheme.typography.labelMedium, color = Afya.colors.muted, modifier = Modifier.padding(horizontal = Spacing.xs))
+            Text(
+                title,
+                style = AfyaType.supporting.copy(fontWeight = FontWeight.SemiBold),
+                color = Afya.colors.muted,
+                modifier = Modifier
+                    .padding(horizontal = Spacing.xs)
+                    .semantics { heading() },
+            )
         }
-        val shape = RoundedCornerShape(20.dp)
+        val shape = AfyaShape.card
         Column(
             Modifier
                 .fillMaxWidth()
                 .clip(shape)
-                .background(MaterialTheme.colorScheme.surface)
-                .border(BorderStroke(1.dp, Afya.colors.border), shape),
+                .background(Afya.colors.surface)
+                .border(1.dp, Afya.colors.border, shape),
             content = content,
         )
     }
@@ -186,15 +225,14 @@ fun SummaryBox(rows: List<Pair<ImageVector, String>>) {
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(Afya.colors.surfaceSecondary)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .background(Afya.colors.surfaceSecondary, AfyaShape.tile)
+            .padding(horizontal = Spacing.md, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         rows.forEach { (icon, text) ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(icon, null, tint = Afya.colors.brandVivid, modifier = Modifier.size(18.dp))
-                Text(text, style = MaterialTheme.typography.bodyMedium)
+                Icon(icon, null, tint = Afya.colors.brandVivid, modifier = Modifier.size(IconSize.md))
+                Text(text, style = AfyaType.detail, color = Afya.colors.foreground, modifier = Modifier.widthIn(max = 600.dp))
             }
         }
     }

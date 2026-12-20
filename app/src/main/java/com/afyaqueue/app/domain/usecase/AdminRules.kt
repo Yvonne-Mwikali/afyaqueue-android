@@ -104,6 +104,7 @@ object AdminRules {
     /** Valid times, end after start, no overlaps within a day; null = fine. */
     fun scheduleProblem(windows: List<ScheduleWindow>): String? {
         for (x in windows) {
+            if (!Weekdays.isValid(x.dayOfWeek)) return "Choose a day of the week for each window."
             if (x.startMinutes !in 0 until 24 * 60 || x.endMinutes !in 0 until 24 * 60) return "Use 24-hour times like 08:00."
             if (x.endMinutes <= x.startMinutes) return "Each window must end after it starts."
         }

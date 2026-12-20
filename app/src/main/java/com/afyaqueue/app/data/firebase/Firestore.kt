@@ -1,6 +1,11 @@
 package com.afyaqueue.app.data.firebase
 
 import com.afyaqueue.app.domain.usecase.AppException
+import com.afyaqueue.app.domain.usecase.AuthErrors
+import com.afyaqueue.app.domain.usecase.AuthenticationException
+import com.afyaqueue.app.domain.usecase.ErrorText
+import com.afyaqueue.app.domain.usecase.NetworkException
+import com.afyaqueue.app.domain.usecase.PermissionException
 import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuthException
@@ -65,32 +70,49 @@ fun Long.tsMillis(): Timestamp = Timestamp(java.util.Date(this))
 fun Throwable.isPermissionDenied(): Boolean =
     this is FirebaseFirestoreException && code == FirebaseFirestoreException.Code.PERMISSION_DENIED
 
-/** Maps Firebase errors to patient-facing wording; AppExceptions pass through. */
-fun Throwable.toAppException(denied: String = "This change isn't allowed."): AppException = when {
+private fun Throwable.isNetwork(): Boolean =
+    this is FirebaseNetworkException ||
+        (this is FirebaseFirestoreException && code == FirebaseFirestoreException.Code.UNAVAILABLE)
+
+/**
+ * Generic mapping used by every non-auth feature. Permission errors get the
+ * caller's own wording; nothing here ever produces a booking conflict (only
+ * the appointment repository does, after checking the slot locks).
+ */
+fun Throwable.toAppException(denied: String = ErrorText.DENIED): AppException = when {
     this is AppException -> this
-    isPermissionDenied() -> AppException(denied)
-    this is FirebaseFirestoreException && code == FirebaseFirestoreException.Code.UNAVAILABLE ->
-        AppException("No connection. Check your internet and try again.")
-    this is FirebaseNetworkException -> AppException("No connection. Check your internet and try again.")
-    this is FirebaseAuthException -> AppException(authMessage(errorCode))
-    else -> AppException("Something went wrong. Please try again.")
+    isPermissionDenied() -> PermissionException(denied)
+    isNetwork() -> NetworkException()
+    this is FirebaseAuthException -> AuthenticationException(AuthErrors.forCode(errorCode))
+    else -> AppException(ErrorText.GENERIC)
 }
 
-private fun authMessage(code: String): String = when (code) {
-    "ERROR_INVALID_CREDENTIAL", "ERROR_WRONG_PASSWORD", "ERROR_USER_NOT_FOUND" -> "Email or password is incorrect."
-    "ERROR_INVALID_EMAIL" -> "Enter a valid email address."
-    "ERROR_USER_DISABLED" -> "This account has been disabled. Please contact the hospital."
-    "ERROR_EMAIL_ALREADY_IN_USE" -> "An account with this email already exists. Sign in instead."
-    "ERROR_WEAK_PASSWORD" -> "Choose a stronger password."
-    "ERROR_TOO_MANY_REQUESTS" -> "Too many attempts. Please wait a moment and try again."
-    else -> "Something went wrong. Please try again."
+/**
+ * Mapping at the authentication boundary: always an AuthenticationException
+ * or NetworkException. A Firestore error during sign-in (e.g. reading the
+ * profile) is reported as an account problem, never as another feature's text.
+ */
+fun Throwable.toAuthException(fallback: String = ErrorText.GENERIC): AppException = when {
+    this is AuthenticationException || this is NetworkException -> this
+    isNetwork() -> NetworkException()
+    this is FirebaseAuthException -> AuthenticationException(AuthErrors.forCode(errorCode))
+    else -> AuthenticationException(fallback)
 }
 
 /** Runs a Firebase call, rethrowing as AppException with `denied` for permission errors. */
-suspend fun <T> firebaseCall(denied: String = "This change isn't allowed.", block: suspend () -> T): T =
+suspend fun <T> firebaseCall(denied: String = ErrorText.DENIED, block: suspend () -> T): T =
     try {
         block()
     } catch (e: Throwable) {
         if (e is kotlinx.coroutines.CancellationException) throw e
         throw e.toAppException(denied)
+    }
+
+/** Runs an authentication call; failures are always auth- or network-specific. */
+suspend fun <T> authCall(fallback: String = ErrorText.GENERIC, block: suspend () -> T): T =
+    try {
+        block()
+    } catch (e: Throwable) {
+        if (e is kotlinx.coroutines.CancellationException) throw e
+        throw e.toAuthException(fallback)
     }

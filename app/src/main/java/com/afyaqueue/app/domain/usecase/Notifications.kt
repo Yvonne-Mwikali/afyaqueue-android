@@ -1,6 +1,9 @@
 package com.afyaqueue.app.domain.usecase
 
 import com.afyaqueue.app.domain.model.AppNotification
+import com.afyaqueue.app.domain.model.MemberRole
+import com.afyaqueue.app.domain.model.Membership
+import com.afyaqueue.app.domain.model.NotificationAudience
 import com.afyaqueue.app.domain.model.NotificationType
 import java.time.Instant
 import java.time.ZoneId
@@ -15,7 +18,35 @@ sealed interface NotificationTarget {
     data object DoctorQueue : NotificationTarget
 }
 
+/**
+ * The workspace an inbox is shown in. One account can be a patient and a
+ * doctor/staff/admin; each workspace lists only what is addressed to it.
+ */
+data class InboxScope(val area: Area, val hospitalId: String?)
+
 object NotificationRules {
+    /**
+     * Whether [n] belongs in [scope]'s inbox and unread badge.
+     * - Patient: patient-addressed types from every hospital (My Appointments
+     *   spans all of the patient's hospitals too).
+     * - Doctor: doctor-addressed types for this workspace's hospital.
+     * - Staff / admin: staff-addressed types for this hospital (none exist yet,
+     *   so their inbox is empty rather than showing patient alerts).
+     * All documents are the signed-in user's own (rules), so this is a view
+     * filter, not a security boundary.
+     */
+    fun visibleIn(n: AppNotification, scope: InboxScope?): Boolean {
+        if (scope == null) return false
+        val audience = n.type.audience
+        return when (scope.area) {
+            Area.Patient -> audience == NotificationAudience.Patient
+            Area.Doctor -> audience == NotificationAudience.Doctor && n.hospitalId == scope.hospitalId
+            Area.Staff -> audience == NotificationAudience.Staff && n.hospitalId == scope.hospitalId
+        }
+    }
+
+    fun scoped(items: List<AppNotification>, scope: InboxScope?): List<AppNotification> = items.filter { visibleIn(it, scope) }
+
     fun target(type: NotificationType, relatedAppointmentId: String?, area: Area): NotificationTarget? = when (type) {
         NotificationType.QueueCalled, NotificationType.QueueCalledAgain,
         NotificationType.QueueHeld, NotificationType.QueueResumed ->
@@ -49,6 +80,14 @@ object NotificationRules {
     /** Badge text: "9+" above nine. */
     fun badge(unread: Int): String = if (unread > 9) "9+" else unread.toString()
 
-    /** Phone alerts while the app runs: queue changes for patients, check-ins for doctors. */
-    fun alertable(n: AppNotification): Boolean = !n.read && (n.type.isQueueAlert || n.type == NotificationType.PatientCheckedIn)
+    /**
+     * Phone alerts while the app runs: queue changes for patients, and
+     * check-ins only while the account is still an active doctor at that
+     * hospital ([memberships] are active ones), so a deactivated or
+     * re-roled doctor stops being alerted.
+     */
+    fun alertable(n: AppNotification, memberships: List<Membership>): Boolean = !n.read && (
+        n.type.isQueueAlert ||
+            (n.type == NotificationType.PatientCheckedIn && memberships.any { it.role == MemberRole.Doctor && it.hospitalId == n.hospitalId })
+        )
 }

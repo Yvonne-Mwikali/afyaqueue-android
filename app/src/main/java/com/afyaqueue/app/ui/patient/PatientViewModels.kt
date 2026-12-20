@@ -37,6 +37,9 @@ data class Catalog(val services: List<Service>, val doctors: List<Doctor>) {
     fun doctorsFor(serviceId: String) = doctors.filter { serviceId in it.serviceIds }
 }
 
+/** Area key of the PatientViewModel the patient tabs share (one set of live queries). */
+const val PATIENT_DATA = "patient-data"
+
 /**
  * The signed-in patient's appointments (every hospital) and queue entries,
  * live, plus catalogs per hospital (each appointment uses its own hospital).
@@ -200,6 +203,17 @@ class BookingViewModel(
         }
     }
 
+    /** Set once the saved result has been handed to navigation. */
+    private var resultTaken = false
+
+    /** The saved appointment id, returned once; null before saving and after it was taken. */
+    fun takeResult(): String? {
+        val id = _ui.value.doneId ?: return null
+        if (resultTaken) return null
+        resultTaken = true
+        return id
+    }
+
     fun selectDay(index: Int) = _ui.update { it.copy(selectedDay = index, selectedSlot = null, error = null) }
     fun selectSlot(start: Int) = _ui.update { it.copy(selectedSlot = start, error = null) }
 
@@ -239,16 +253,4 @@ class BookingViewModel(
     }
 }
 
-/** The signed-in user's in-app notifications. */
-@OptIn(ExperimentalCoroutinesApi::class)
-class InboxViewModel(private val c: AppContainer) : ViewModel() {
-    val items: StateFlow<Load<List<AppNotification>>> = c.session.state.map { it.user?.id }.distinctUntilChanged()
-        .flatMapLatest { id ->
-            if (id == null) emptyFlow()
-            else c.notifications.watchMine(id).map<List<AppNotification>, Load<List<AppNotification>>> { Load.Ready(it) }
-                .catch { emit(Load.Failed("We couldn't load your notifications.")) }
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), Load.Loading)
-
-    fun markRead(id: String) { viewModelScope.launch { runCatching { c.notifications.markRead(id) } } }
-}
 

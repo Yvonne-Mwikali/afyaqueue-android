@@ -7,8 +7,6 @@ import com.afyaqueue.app.domain.model.Service
 import com.afyaqueue.app.domain.model.ServiceMode
 import java.time.Instant
 
-/** A user-facing failure (shown as-is). */
-class AppException(message: String) : Exception(message)
 
 data class NewAppointment(
     val hospitalId: String,

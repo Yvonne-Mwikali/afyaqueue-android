@@ -1,5 +1,6 @@
 package com.afyaqueue.app.data.firebase
 
+import com.afyaqueue.app.AfyaLog
 import com.afyaqueue.app.data.repository.AuthRepository
 import com.afyaqueue.app.data.repository.CatalogRepository
 import com.afyaqueue.app.data.repository.HospitalRepository
@@ -20,6 +21,7 @@ import com.afyaqueue.app.domain.model.UserProfile
 import com.afyaqueue.app.domain.model.normalizeEmail
 import com.afyaqueue.app.domain.model.NotificationType
 import com.afyaqueue.app.domain.usecase.AppException
+import com.afyaqueue.app.domain.usecase.AuthenticationException
 import com.afyaqueue.app.domain.usecase.HospitalRegistration
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.Timestamp
@@ -60,19 +62,25 @@ class FirebaseAuthRepository : AuthRepository {
         ).await()
     }
 
-    override suspend fun signIn(email: String, password: String) = firebaseCall {
-        val user = auth.signInWithEmailAndPassword(email.trim(), password).await().user
-            ?: throw AppException("Something went wrong. Please try again.")
+    override suspend fun signIn(email: String, password: String) = authCall {
+        AfyaLog.d("auth", "signIn start")
+        val user = try {
+            auth.signInWithEmailAndPassword(email.trim(), password).await().user
+        } catch (e: Throwable) {
+            AfyaLog.d("auth", "signIn failure ${AfyaLog.describe(e)}")
+            throw e
+        } ?: throw AuthenticationException("Something went wrong. Please try again.")
+        AfyaLog.d("auth", "signIn success uid=${user.uid}")
         // Repairs an account whose profile write failed at registration. Best effort.
         runCatching {
             val ref = db.collection(Col.users).document(user.uid)
             if (!ref.get().await().exists()) createProfile(user.uid, user.displayName.orEmpty(), "", user.email.orEmpty())
-        }
+        }.onFailure { AfyaLog.d("auth", "profile repair skipped ${AfyaLog.describe(it)}") }
         Unit
     }
 
     override suspend fun register(fullName: String, phone: String, email: String, password: String) =
-        firebaseCall("Your account was created, but your profile couldn't be saved. Sign in again later to finish.") {
+        authCall("Your account was created, but your profile couldn't be saved. Sign in again later to finish.") {
             val user = auth.createUserWithEmailAndPassword(email.trim(), password).await().user
                 ?: throw AppException("Something went wrong. Please try again.")
             user.updateProfile(userProfileChangeRequest { displayName = fullName }).await()
@@ -86,19 +94,19 @@ class FirebaseAuthRepository : AuthRepository {
             // Never reveal whether an account exists for this email.
         } catch (e: Throwable) {
             if (e is kotlinx.coroutines.CancellationException) throw e
-            throw e.toAppException()
+            throw e.toAuthException()
         }
     }
 
-    override suspend fun refresh(): AuthUser? = firebaseCall {
-        val user = auth.currentUser ?: return@firebaseCall null
+    override suspend fun refresh(): AuthUser? = authCall {
+        val user = auth.currentUser ?: return@authCall null
         user.reload().await()
         user.getIdToken(true).await() // rules see email_verified
         auth.currentUser?.toAuthUser()
     }
 
-    override suspend fun sendEmailVerification() = firebaseCall {
-        (auth.currentUser ?: throw AppException("Please sign in again.")).sendEmailVerification().await()
+    override suspend fun sendEmailVerification() = authCall {
+        (auth.currentUser ?: throw AuthenticationException("Please sign in again.")).sendEmailVerification().await()
         Unit
     }
 

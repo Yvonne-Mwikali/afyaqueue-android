@@ -1,5 +1,6 @@
 package com.afyaqueue.app.data.firebase
 
+import com.afyaqueue.app.AfyaLog
 import com.afyaqueue.app.data.repository.AppointmentRepository
 import com.afyaqueue.app.domain.model.Appointment
 import com.afyaqueue.app.domain.model.AppointmentStatus
@@ -7,12 +8,17 @@ import com.afyaqueue.app.domain.model.PatientQueueEntry
 import com.afyaqueue.app.domain.model.QueueStatus
 import com.afyaqueue.app.domain.model.queueIdFor
 import com.afyaqueue.app.domain.usecase.AppException
+import com.afyaqueue.app.domain.usecase.BookingConflictException
+import com.afyaqueue.app.domain.usecase.BookingErrors
 import com.afyaqueue.app.domain.usecase.BookingRules
+import com.afyaqueue.app.domain.usecase.PermissionException
 import com.afyaqueue.app.domain.usecase.Dates
 import com.afyaqueue.app.domain.usecase.NewAppointment
 import com.afyaqueue.app.domain.usecase.Reschedule
 import com.afyaqueue.app.domain.usecase.SlotLocks
 import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -46,16 +52,79 @@ class FirestoreAppointmentRepository : AppointmentRepository {
             throw AppException(message)
         }
 
-    override suspend fun book(appointment: NewAppointment): String =
-        firebaseCall("That time was just booked. Please choose another time.") {
-            val a = appointment
+    /**
+     * Booking and rescheduling boundary. A refused write is a booking
+     * conflict only when a slot lock for this time is actually held by
+     * another appointment (re-read from the server); any other refusal stays
+     * a non-conflict failure. Pass-through for AppExceptions raised inside.
+     */
+    private suspend fun <T> bookingCall(
+        operation: String, notSaved: String, probe: suspend () -> BookingConflictException?, block: suspend () -> T,
+    ): T = try {
+        AfyaLog.d("booking", "$operation start")
+        block().also { AfyaLog.d("booking", "$operation success") }
+    } catch (e: Throwable) {
+        if (e is kotlinx.coroutines.CancellationException) throw e
+        AfyaLog.d("booking", "$operation failure ${AfyaLog.describe(e)}")
+        if (e is AppException) throw e
+        if (e.isWriteRefusal()) {
+            val conflict = try {
+                probe()
+            } catch (p: Throwable) {
+                if (p is kotlinx.coroutines.CancellationException) throw p
+                AfyaLog.d("booking", "$operation lock check failed ${AfyaLog.describe(p)}")
+                null
+            }
+            AfyaLog.d("booking", "$operation conflict=${conflict?.kind}")
+            throw conflict ?: PermissionException(notSaved)
+        }
+        throw e.toAppException(notSaved)
+    }
+
+    private fun Throwable.isWriteRefusal(): Boolean =
+        this is FirebaseFirestoreException && code in setOf(
+            FirebaseFirestoreException.Code.PERMISSION_DENIED, FirebaseFirestoreException.Code.ABORTED,
+            FirebaseFirestoreException.Code.ALREADY_EXISTS, FirebaseFirestoreException.Code.FAILED_PRECONDITION,
+        )
+
+    /** Whether this time's doctor/patient locks belong to an appointment other than [ownId]. */
+    private suspend fun heldLocks(
+        hospitalId: String, patientId: String, doctorId: String?, start: Instant, durationMinutes: Int?, ownId: String?,
+    ): BookingConflictException? {
+        val doctorHeld = if (doctorId != null && durationMinutes != null) {
+            val blocks = SlotLocks.blockStarts(start, durationMinutes).toSet()
+            db.collection(Col.doctorSlots).whereEqualTo("hospitalId", hospitalId).whereEqualTo("doctorId", doctorId)
+                .whereGreaterThanOrEqualTo("startAt", blocks.min().tsMillis())
+                .whereLessThan("startAt", (blocks.max() + 1).tsMillis())
+                .get(Source.SERVER).await().documents
+                .any { it.str("appointmentId") != ownId && it.instant("startAt")?.toEpochMilli() in blocks }
+        } else false
+        val patientHeld = db.collection(Col.patientSlots).whereEqualTo("patientId", patientId)
+            .whereEqualTo("startAt", start.ts())
+            .get(Source.SERVER).await().documents
+            .any { it.str("appointmentId") != ownId }
+        return BookingErrors.conflict(doctorSlotHeld = doctorHeld, patientSlotHeld = patientHeld)
+    }
+
+    override suspend fun book(appointment: NewAppointment): String {
+        val a = appointment
+        val ref = db.collection(Col.appointments).document()
+        return bookingCall(
+            "book", BookingErrors.NOT_SAVED,
+            probe = { heldLocks(a.hospitalId, a.patientId, a.doctorId, a.scheduledAt, a.durationMinutes, ref.id) },
+        ) {
             if (!SlotLocks.isOnGrid(a.scheduledAt)) throw AppException("Please choose one of the listed times.")
-            val ref = db.collection(Col.appointments).document()
             val startAt = a.scheduledAt.ts()
             // Display name and callback number come from the patient's own profile (rules check them).
             val profile = db.collection(Col.users).document(a.patientId).get().await()
             val batch = db.batch()
-            batch.set(
+            // Logged (AfyaDiag, debug builds) exactly as written, so a refusal can be
+            // matched to the rule that saw it. Any-doctor bookings write doctorId = null.
+            fun put(doc: com.google.firebase.firestore.DocumentReference, data: Map<String, Any?>) {
+                AfyaLog.d("booking", WriteDiag.describe(doc.path, data))
+                batch.set(doc, data)
+            }
+            put(
                 ref, mapOf(
                     "hospitalId" to a.hospitalId, "patientId" to a.patientId,
                     "patientName" to (profile.str("fullName") ?: ""), "patientPhone" to (profile.str("phone") ?: ""),
@@ -65,19 +134,20 @@ class FirestoreAppointmentRepository : AppointmentRepository {
                     "createdAt" to FieldValue.serverTimestamp(), "updatedAt" to FieldValue.serverTimestamp(),
                 )
             )
-            batch.set(
+            put(
                 db.collection(Col.patientSlots).document(SlotLocks.patientLockId(a.patientId, a.scheduledAt.toEpochMilli())),
                 mapOf("hospitalId" to a.hospitalId, "patientId" to a.patientId, "startAt" to startAt, "appointmentId" to ref.id)
             )
             if (a.doctorId != null) {
+                // One lock per started 15-minute block (20 min = 2); rules: blockCount().
                 for (block in SlotLocks.blockStarts(a.scheduledAt, a.durationMinutes)) {
-                    batch.set(
+                    put(
                         db.collection(Col.doctorSlots).document(SlotLocks.doctorLockId(a.doctorId, block)),
                         mapOf("hospitalId" to a.hospitalId, "doctorId" to a.doctorId, "startAt" to block.tsMillis(), "appointmentId" to ref.id)
                     )
                 }
             }
-            batch.set(
+            put(
                 db.collection(Col.notifications).document("${ref.id}_booked"), mapOf(
                     "userId" to a.patientId, "hospitalId" to a.hospitalId, "type" to "appointment-booked",
                     "title" to a.noticeTitle, "body" to a.noticeBody, "read" to false,
@@ -88,9 +158,13 @@ class FirestoreAppointmentRepository : AppointmentRepository {
             timed("We couldn't confirm your booking. Check My Appointments before trying again.") { batch.commit().await() }
             ref.id
         }
+    }
 
     override suspend fun reschedule(change: Reschedule) =
-        firebaseCall("That time was just booked. Please choose another time.") {
+        bookingCall(
+            "reschedule", BookingErrors.NOT_MOVED,
+            probe = { heldLocks(change.hospitalId, change.patientId, change.doctorId, change.to, change.durationMinutes, change.appointmentId) },
+        ) {
             val c = change
             if (!SlotLocks.isOnGrid(c.to)) throw AppException("Please choose one of the listed times.")
             val ref = db.collection(Col.appointments).document(c.appointmentId)

@@ -1,5 +1,6 @@
 package com.afyaqueue.app.ui.staff
 
+import com.afyaqueue.app.ui.common.areaViewModel
 import androidx.compose.runtime.remember
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
@@ -8,7 +9,6 @@ import com.afyaqueue.app.domain.model.Membership
 import com.afyaqueue.app.navigation.Routes
 import com.afyaqueue.app.navigation.toTab
 import com.afyaqueue.app.ui.common.AreaChrome
-import com.afyaqueue.app.ui.common.appViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /** "View all" / "Open Queue": which service queue the Queue tab should open on (one-shot hint). */
@@ -33,29 +33,29 @@ fun NavGraphBuilder.staffGraph(nav: NavHostController, membership: Membership, i
     }
     val openAdmin: () -> Unit = { nav.navigate(Routes.A_HOME) }
     composable(Routes.S_HOME) {
-        val vm = appViewModel(key) { QueueBoardViewModel(it, membership, doctorMode = false) }
+        val vm = areaViewModel(key) { QueueBoardViewModel(it, membership, doctorMode = false) }
         StaffOverviewScreen(vm, chrome, openQueue, openAdmin)
     }
     composable(Routes.S_PATIENTS) {
-        val vm = appViewModel(key) { QueueBoardViewModel(it, membership, doctorMode = false) }
+        val vm = areaViewModel(key) { QueueBoardViewModel(it, membership, doctorMode = false) }
         StaffPatientsScreen(vm, chrome) { nav.navigate(StaffRoutes.visit(it)) }
     }
     composable(StaffRoutes.VISIT) { entry ->
-        val vm = appViewModel(key) { QueueBoardViewModel(it, membership, doctorMode = false) }
+        val vm = areaViewModel(key) { QueueBoardViewModel(it, membership, doctorMode = false) }
         StaffVisitScreen(vm, entry.arguments?.getString("appointmentId").orEmpty(), { nav.popBackStack() }, openQueue)
     }
     composable(Routes.S_QUEUE) {
-        val vm = appViewModel(key) { QueueBoardViewModel(it, membership, doctorMode = false) }
+        val vm = areaViewModel(key) { QueueBoardViewModel(it, membership, doctorMode = false) }
         // One-shot hand-off from Overview / Services / a visit: read once, then cleared.
         val initial = remember { consumeRequestedQueue() }
         StaffQueueScreen(vm, chrome, initial)
     }
     composable(Routes.S_SERVICES) {
-        val vm = appViewModel(key) { QueueBoardViewModel(it, membership, doctorMode = false) }
+        val vm = areaViewModel(key) { QueueBoardViewModel(it, membership, doctorMode = false) }
         StaffServicesScreen(vm, chrome) { nav.navigate(StaffRoutes.service(it)) }
     }
     composable(StaffRoutes.SERVICE) { entry ->
-        val vm = appViewModel(key) { QueueBoardViewModel(it, membership, doctorMode = false) }
+        val vm = areaViewModel(key) { QueueBoardViewModel(it, membership, doctorMode = false) }
         StaffServiceDetailScreen(vm, entry.arguments?.getString("serviceId").orEmpty(), { nav.popBackStack() }, openQueue)
     }
     composable(Routes.S_SETTINGS) {

@@ -1,6 +1,10 @@
 package com.afyaqueue.app.ui.theme
 
+import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -9,30 +13,14 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
-import androidx.compose.ui.unit.dp
 
-/** Spacing on a 4-point grid (reference: design-system/spacing.ts). */
-object Spacing {
-    val xxs = 2.dp
-    val xs = 4.dp
-    val sm = 8.dp
-    val md = 12.dp
-    val lg = 16.dp
-    val xl = 24.dp
-    val xxl = 32.dp
-    val gutter = 16.dp
-    val sectionGap = 16.dp
-    val itemGap = 10.dp
-    val minTouch = 48.dp
-}
-
-/** Generous, friendly rounding: cards 24, rows 16, fields 12. */
+/** Material slots mapped onto the reference radius scale (see [Radius]). */
 val AfyaShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(28.dp),
+    extraSmall = RoundedCornerShape(Radius.xl),
+    small = RoundedCornerShape(Radius.xxl),
+    medium = RoundedCornerShape(Radius.xxl),
+    large = RoundedCornerShape(Radius.xxxl),
+    extraLarge = RoundedCornerShape(Radius.xxxxl),
 )
 
 enum class ThemeMode { System, Light, Dark }
@@ -59,6 +47,7 @@ fun AfyaQueueTheme(mode: ThemeMode = ThemeMode.System, content: @Composable () -
             surfaceContainerHighest = c.surfaceTertiary,
             outline = c.fieldBorder, outlineVariant = c.border,
             error = c.danger, onError = c.onAccent,
+            scrim = c.backdrop, surfaceTint = c.surface,
         )
     } else {
         lightColorScheme(
@@ -74,7 +63,19 @@ fun AfyaQueueTheme(mode: ThemeMode = ThemeMode.System, content: @Composable () -
             surfaceContainerHighest = c.surfaceTertiary,
             outline = c.fieldBorder, outlineVariant = c.border,
             error = c.danger, onError = c.onAccent,
+            scrim = c.backdrop, surfaceTint = c.surface,
         )
+    }
+    // System bar icons follow the app's theme choice, not only the system's.
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = !dark
+                isAppearanceLightNavigationBars = !dark
+            }
+        }
     }
     CompositionLocalProvider(LocalAfyaColors provides c) {
         MaterialTheme(colorScheme = scheme, typography = AfyaTypography, shapes = AfyaShapes, content = content)

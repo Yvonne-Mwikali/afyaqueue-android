@@ -9,8 +9,14 @@ plugins {
 // Firebase config: app/google-services.json (preferred) when present;
 // otherwise the public client values from local.properties (never committed).
 // See README → Firebase setup. Admin/service-account keys never go here.
+// Crashlytics' Gradle plugin (R8 mapping upload) needs the google_app_id that
+// google-services generates, so it rides along with it. The runtime SDK works
+// either way; without the json, release stack traces stay obfuscated.
 val hasGoogleServices = file("google-services.json").exists()
-if (hasGoogleServices) apply(plugin = "com.google.gms.google-services")
+if (hasGoogleServices) {
+    apply(plugin = "com.google.gms.google-services")
+    apply(plugin = "com.google.firebase.crashlytics")
+}
 
 val localProps = Properties().apply {
     val file = rootProject.file("local.properties")
@@ -52,6 +58,8 @@ android {
         compose = true
         buildConfig = true
     }
+    // Firebase exception types touch Android stubs in their static init (plain JVM tests).
+    testOptions { unitTests.isReturnDefaultValues = true }
 }
 
 kotlin {
@@ -80,6 +88,8 @@ dependencies {
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.auth)
     implementation(libs.firebase.firestore)
+    implementation(libs.firebase.crashlytics)
+    implementation(libs.timber)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.coroutines.play.services)
 

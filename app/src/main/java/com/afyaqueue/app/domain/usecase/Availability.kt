@@ -5,6 +5,7 @@ import com.afyaqueue.app.domain.model.DoctorAbsence
 import com.afyaqueue.app.domain.model.ScheduleWindow
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 
 /** Minutes after midnight, e.g. 600 = 10:00. */
 data class TimeSlot(val start: Int, val available: Boolean)
@@ -28,13 +29,17 @@ object Availability {
         return m.groupValues[1].toInt() * 60 + m.groupValues[2].toInt()
     }
 
-    /** Day-of-week 0 = Sunday, like JavaScript's getDay(). */
-    fun dayOfWeek(day: LocalDate) = day.dayOfWeek.value % 7
-
+    /**
+     * Start times on a calendar [day] from the doctor's recurring weekly
+     * windows: the date's weekday (Weekdays.of) selects the windows; a
+     * schedule weekday is never itself a date. A whole visit must fit
+     * inside one window.
+     */
     fun scheduledStarts(windows: List<ScheduleWindow>, doctorId: String, day: LocalDate, duration: Int): List<Int> {
         val starts = sortedSetOf<Int>()
+        val weekday = Weekdays.of(day)
         for (w in windows) {
-            if (w.doctorId != doctorId || w.dayOfWeek != dayOfWeek(day)) continue
+            if (w.doctorId != doctorId || w.dayOfWeek != weekday) continue
             var start = ((w.startMinutes + STEP - 1) / STEP) * STEP
             while (start + duration <= w.endMinutes) { starts += start; start += STEP }
         }
@@ -55,8 +60,13 @@ object Availability {
         /** Rescheduling: its current time isn't offered again. */
         currentStart: Instant? = null,
         now: Instant = Instant.now(),
+        /** Schedules are wall-clock times in this zone (the hospital's; Africa/Nairobi). */
+        zone: ZoneId = Dates.zone,
     ): List<DayAvailability> {
-        val today = Dates.today()
+        // Today (in [zone]) is day 0: a window on today's weekday counts today,
+        // limited only by the lead time, absences, locks and the patient's own visits.
+        val today = now.atZone(zone).toLocalDate()
+        fun at(day: LocalDate, minutes: Int): Instant = day.atStartOfDay(zone).plusMinutes(minutes.toLong()).toInstant()
         val doctorIds = if (doctorId != null) listOf(doctorId) else serviceDoctorIds
         val open = patientAppointments.filterNot { it.status.finished }
         return (0 until DAYS_AHEAD).map { offset ->
@@ -64,13 +74,13 @@ object Availability {
             val starts = sortedSetOf<Int>()
             for (id in doctorIds) {
                 for (start in scheduledStarts(windows, id, day, duration)) {
-                    val at = Dates.at(day, start)
+                    val at = at(day, start)
                     if (at.isBefore(now.plusSeconds(LEAD_MINUTES * 60))) continue
                     if (!isAbsent(absences, id, at, at.plusSeconds(duration * 60L))) starts += start
                 }
             }
             DayAvailability(day, starts.map { start ->
-                val at = Dates.at(day, start)
+                val at = at(day, start)
                 val end = at.plusSeconds(duration * 60L)
                 val clash = open.any {
                     val aEnd = it.scheduledAt.plusSeconds((it.durationMinutes ?: duration) * 60L)

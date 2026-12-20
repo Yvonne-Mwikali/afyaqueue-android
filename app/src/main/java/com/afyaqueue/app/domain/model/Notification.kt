@@ -16,10 +16,17 @@ enum class NotificationType(val id: String) {
     /** Queue alerts (as opposed to appointment messages): shown as a phone alert too. */
     val isQueueAlert: Boolean get() = id.startsWith("queue-")
 
+    /** Who each type is written for (see the writers and firestore.rules is*Notification). */
+    val audience: NotificationAudience
+        get() = if (this == PatientCheckedIn) NotificationAudience.Doctor else NotificationAudience.Patient
+
     companion object {
         fun from(id: Any?): NotificationType? = entries.firstOrNull { it.id == id }
     }
 }
+
+/** The role a notification type is addressed to. */
+enum class NotificationAudience { Patient, Doctor, Staff }
 
 /** notifications/{id}: one user's in-app inbox. */
 data class AppNotification(

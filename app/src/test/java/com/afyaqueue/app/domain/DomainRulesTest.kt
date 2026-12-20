@@ -11,6 +11,7 @@ import com.afyaqueue.app.domain.model.Service
 import com.afyaqueue.app.domain.model.ServiceCategory
 import com.afyaqueue.app.domain.model.ServiceMode
 import com.afyaqueue.app.domain.model.StaffQueueEntry
+import com.afyaqueue.app.domain.usecase.Weekdays
 import com.afyaqueue.app.domain.usecase.AppException
 import com.afyaqueue.app.domain.usecase.Availability
 import com.afyaqueue.app.domain.usecase.BookingRules
@@ -99,7 +100,7 @@ class DomainRulesTest {
 
     @Test fun schedulesOfferHalfHourStartsThatFit() {
         val day = Dates.today().plusDays(3)
-        val w = ScheduleWindow("w", "doc", Availability.dayOfWeek(day), 8 * 60, 10 * 60)
+        val w = ScheduleWindow("w", "doc", Weekdays.of(day), 8 * 60, 10 * 60)
         assertEquals(listOf(480, 510, 540), Availability.scheduledStarts(listOf(w), "doc", day, 45))
     }
 
@@ -107,7 +108,9 @@ class DomainRulesTest {
         val m = Membership("h1", "u", MemberRole.Doctor, "doc")
         assertEquals(Workspace.Patient, WorkspaceRules.resolve(emptyList(), null))
         assertEquals(Workspace.Member(m), WorkspaceRules.resolve(listOf(m), "doctor:h1"))
-        assertNull(WorkspaceRules.resolve(listOf(m), "admin:h1"))
+        // The admin changed this account's role at h1 (admin → doctor): same hospital, new role.
+        assertEquals(Workspace.Member(m), WorkspaceRules.resolve(listOf(m), "admin:h1"))
+        assertNull(WorkspaceRules.resolve(listOf(m, Membership("h2", "u", MemberRole.Staff, null)), "admin:h3"))
         assertTrue(WorkspaceRules.destination(Workspace.Member(m), false, 0) is Destination.DoctorArea)
         assertEquals(Destination.ChooseHospital, WorkspaceRules.destination(Workspace.Patient, false, 2))
     }

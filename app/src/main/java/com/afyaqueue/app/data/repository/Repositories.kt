@@ -22,6 +22,7 @@ import com.afyaqueue.app.domain.usecase.AuditEvent
 import com.afyaqueue.app.domain.usecase.CallTarget
 import com.afyaqueue.app.domain.usecase.HospitalRegistration
 import com.afyaqueue.app.domain.usecase.HoldReason
+import com.afyaqueue.app.domain.usecase.MemberChangePlan
 import com.afyaqueue.app.domain.usecase.NewAppointment
 import com.afyaqueue.app.domain.usecase.QueueAction
 import com.afyaqueue.app.domain.usecase.Reschedule
@@ -139,16 +140,19 @@ interface AdminRepository {
     fun watchHospital(hospitalId: String): Flow<Hospital?>
     suspend fun updateHospital(hospitalId: String, input: HospitalInput)
     fun watchMembers(hospitalId: String): Flow<List<Member>>
-    suspend fun updateMember(memberId: String, role: MemberRole, active: Boolean)
+    /**
+     * Applies a Team edit planned by TeamRules.planEdit/planStatus: updates the
+     * existing membership in place (never a new membership or invitation) and
+     * links/unlinks/creates the doctor record the role needs, atomically.
+     */
+    suspend fun applyMemberChange(hospitalId: String, plan: MemberChangePlan)
+    /** A new URL-safe record id from a name (ids are global). */
+    fun newRecordId(name: String): String
     fun watchInvites(hospitalId: String): Flow<List<Invite>>
     suspend fun invite(hospitalId: String, email: String, role: MemberRole, doctor: Doctor?, existing: Invite?)
     suspend fun revokeInvite(inviteId: String)
     /** Doctor record + services + weekly hours (+ optional invitation), one batch; returns the id. */
     suspend fun createDoctor(hospitalId: String, input: NewDoctorInput, existingInvites: List<Invite>): String
-    /** Links a doctor record to a member's account (membership becomes role doctor). */
-    suspend fun linkDoctorAccount(hospitalId: String, doctorId: String, member: Member)
-    /** The account becomes staff; the doctor record and its history stay. */
-    suspend fun unlinkDoctorAccount(hospitalId: String, doctorId: String, member: Member)
     /** Opens a new hospital to patients (false → true only; closing is done by support). */
     suspend fun openToPatients(hospitalId: String)
     /** Ids of doctors with weekly hours, live. */

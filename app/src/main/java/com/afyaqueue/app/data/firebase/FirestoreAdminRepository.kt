@@ -5,6 +5,9 @@ import com.afyaqueue.app.data.repository.DoctorInput
 import com.afyaqueue.app.data.repository.HospitalInput
 import com.afyaqueue.app.data.repository.NewDoctorInput
 import com.afyaqueue.app.domain.usecase.AuditEvent
+import com.afyaqueue.app.domain.usecase.MemberChangePlan
+import com.afyaqueue.app.domain.usecase.TeamRules
+import com.afyaqueue.app.domain.usecase.TeamWrite
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.WriteBatch
 import kotlinx.coroutines.flow.combine
@@ -138,20 +141,83 @@ class FirestoreAdminRepository : AdminRepository {
     override fun watchMembers(hospitalId: String): Flow<List<Member>> =
         byHospital(Col.members, hospitalId).map { s -> s.documents.mapNotNull(Parsers::member).sortedBy { it.displayName } }
 
-    /** Role staff ↔ admin (doctor link cleared) and (de)activation; never your own membership (rules). */
-    override suspend fun updateMember(memberId: String, role: MemberRole, active: Boolean) = firebaseCall(denied) {
-        val ref = db.collection(Col.members).document(memberId)
+    override fun newRecordId(name: String): String = newId(name)
+
+    /**
+     * Executes a planned Team edit. Every write is an update of documents that
+     * already exist (or a new doctor record), so a role change can never
+     * create a second membership or an invitation. Pending invites that name
+     * the doctor record being linked are revoked first: the rules only accept
+     * a revoke while that record is still unlinked. The rest is one batch, so
+     * membership and doctor link change together (rules: isAdminMemberUpdate
+     * checks the linked record with getAfter).
+     */
+    override suspend fun applyMemberChange(hospitalId: String, plan: MemberChangePlan) = firebaseCall(denied) {
+        if (!plan.changed) return@firebaseCall
+        if (plan.member.hospitalId != hospitalId) throw AppException("This team member isn't part of this hospital.")
+        val me = uid()
+        if (plan.member.userId == me) throw AppException("You can't change your own access, so the hospital always keeps an admin.")
+        val ref = db.collection(Col.members).document(plan.member.id)
         val current = Parsers.member(ref.get().await()) ?: throw AppException("This team member could not be found.")
-        val patch = mutableMapOf<String, Any?>(
-            "active" to active, "updatedAt" to FieldValue.serverTimestamp(), "updatedBy" to uid(),
-        )
-        if (role != current.role) {
-            if (role == MemberRole.Doctor) throw AppException("Doctors join through a doctor invitation.")
-            patch["role"] = role.id
-            patch["doctorId"] = null
+        if (current.hospitalId != hospitalId || current.userId != plan.member.userId) throw AppException("This team member could not be found.")
+        // Someone else changed this person meanwhile: re-plan on fresh data rather than overwrite.
+        if (current.role != plan.member.role || current.active != plan.member.active || current.doctorId != plan.member.doctorId) {
+            throw AppException("This team member was just changed by someone else. Check their details and try again.")
         }
-        db.batch().update(ref, patch).commit().await()
+
+        val revokes = plan.writes.filterIsInstance<TeamWrite.RevokeInvite>()
+        if (revokes.isNotEmpty()) {
+            val batch = db.batch()
+            revokes.forEach { batch.update(db.collection(Col.invites).document(it.inviteId), mapOf("status" to "revoked", "updatedAt" to FieldValue.serverTimestamp())) }
+            batch.commit().await()
+        }
+        val batch = db.batch()
+        for (w in plan.writes) when (w) {
+            is TeamWrite.RevokeInvite -> Unit
+            is TeamWrite.CreateDoctor -> {
+                batch.set(
+                    db.collection(Col.doctors).document(w.doctorId), mapOf(
+                        "hospitalId" to hospitalId, "name" to w.name, "specialty" to w.specialty, "hospital" to w.facility,
+                        "active" to true, "sortOrder" to 1000, "userId" to w.userId,
+                        "createdAt" to FieldValue.serverTimestamp(), "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                )
+                for (serviceId in w.serviceIds) {
+                    batch.set(
+                        db.collection(Col.doctorServices).document("${w.doctorId}_$serviceId"), mapOf(
+                            "hospitalId" to hospitalId, "doctorId" to w.doctorId, "serviceId" to serviceId, "active" to true,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    )
+                }
+            }
+            is TeamWrite.LinkDoctor -> batch.update(
+                db.collection(Col.doctors).document(w.doctorId), mapOf("userId" to w.userId, "updatedAt" to FieldValue.serverTimestamp()),
+            )
+            is TeamWrite.UnlinkDoctor -> batch.update(
+                db.collection(Col.doctors).document(w.doctorId),
+                buildMap<String, Any?> {
+                    put("userId", null); put("updatedAt", FieldValue.serverTimestamp())
+                    if (w.deactivate) put("active", false)
+                },
+            )
+            is TeamWrite.UpdateMember -> batch.update(
+                ref, mapOf(
+                    "role" to w.role.id, "active" to w.active, "doctorId" to w.doctorId,
+                    "updatedAt" to FieldValue.serverTimestamp(), "updatedBy" to me,
+                ),
+            )
+        }
+        batch.commit().await()
         Unit
+    }
+
+    /** Invitations bring in someone new; an existing member (active or not) is edited instead. */
+    private suspend fun ensureNotMember(hospitalId: String, email: String) {
+        val normalized = normalizeEmail(email)
+        val existing = db.collection(Col.members).whereEqualTo("hospitalId", hospitalId).whereEqualTo("email", normalized).get().await()
+            .documents.mapNotNull(Parsers::member)
+        TeamRules.inviteProblem(normalized, existing)?.let { throw AppException(it) }
     }
 
     override fun watchInvites(hospitalId: String): Flow<List<Invite>> =
@@ -161,7 +227,7 @@ class FirestoreAdminRepository : AdminRepository {
     private fun writeInvite(batch: WriteBatch, hospitalId: String, email: String, role: MemberRole, doctor: Pair<String, String>?, existing: Invite?) {
         val normalized = normalizeEmail(email)
         if (!Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$").matches(normalized)) throw AppException("Enter a valid email address.")
-        if (existing?.status == InviteStatus.Accepted) throw AppException("This person already accepted an invitation to this hospital.")
+        if (existing?.status == InviteStatus.Accepted) throw AppException("This person already joined this hospital. Use Edit on the Team screen to change their role or status.")
         if (role == MemberRole.Doctor && doctor == null) throw AppException("Choose the doctor record this person will use.")
         val ref = db.collection(Col.invites).document(inviteId(hospitalId, normalized))
         val details = mapOf(
@@ -173,6 +239,7 @@ class FirestoreAdminRepository : AdminRepository {
     }
 
     override suspend fun invite(hospitalId: String, email: String, role: MemberRole, doctor: Doctor?, existing: Invite?) = firebaseCall(denied) {
+        ensureNotMember(hospitalId, email)
         val batch = db.batch()
         writeInvite(batch, hospitalId, email, role, doctor?.let { it.id to it.name }, existing)
         batch.commit().await()
@@ -186,6 +253,7 @@ class FirestoreAdminRepository : AdminRepository {
     }
 
     override suspend fun createDoctor(hospitalId: String, input: NewDoctorInput, existingInvites: List<Invite>): String = firebaseCall(denied) {
+        if (input.inviteEmail.isNotBlank()) ensureNotMember(hospitalId, input.inviteEmail)
         val id = newId(input.name)
         val batch = db.batch()
         batch.set(
@@ -219,31 +287,6 @@ class FirestoreAdminRepository : AdminRepository {
         }
         batch.commit().await()
         id
-    }
-
-    override suspend fun linkDoctorAccount(hospitalId: String, doctorId: String, member: Member) = firebaseCall(denied) {
-        val batch = db.batch()
-        batch.update(db.collection(Col.doctors).document(doctorId), mapOf("userId" to member.userId, "updatedAt" to FieldValue.serverTimestamp()))
-        batch.update(
-            db.collection(Col.members).document(member.id), mapOf(
-                "role" to "doctor", "doctorId" to doctorId, "active" to true,
-                "updatedAt" to FieldValue.serverTimestamp(), "updatedBy" to uid(),
-            )
-        )
-        batch.commit().await()
-        Unit
-    }
-
-    override suspend fun unlinkDoctorAccount(hospitalId: String, doctorId: String, member: Member) = firebaseCall(denied) {
-        val batch = db.batch()
-        batch.update(db.collection(Col.doctors).document(doctorId), mapOf("userId" to null, "updatedAt" to FieldValue.serverTimestamp()))
-        batch.update(
-            db.collection(Col.members).document(member.id), mapOf(
-                "role" to "staff", "doctorId" to null, "updatedAt" to FieldValue.serverTimestamp(), "updatedBy" to uid(),
-            )
-        )
-        batch.commit().await()
-        Unit
     }
 
     override suspend fun openToPatients(hospitalId: String) = firebaseCall(denied) {

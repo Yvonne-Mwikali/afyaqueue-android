@@ -25,6 +25,7 @@ import com.afyaqueue.app.domain.model.inviteId
 import com.afyaqueue.app.domain.model.normalizeEmail
 import com.afyaqueue.app.domain.model.queueIdFor
 import com.afyaqueue.app.domain.model.serviceIdOfQueue
+import com.afyaqueue.app.domain.usecase.Weekdays
 import com.afyaqueue.app.domain.usecase.AccountStatus
 import com.afyaqueue.app.domain.usecase.AdminRules
 import com.afyaqueue.app.domain.usecase.AppException
@@ -182,7 +183,7 @@ class ParityRulesTest {
 
     @Test fun absenceHidesDayButOtherDoctorCoversAnyAvailable() {
         val tomorrow = Dates.today().plusDays(1)
-        val dow = Availability.dayOfWeek(tomorrow)
+        val dow = Weekdays.of(tomorrow)
         val windows = listOf(ScheduleWindow("w1", "doc", dow, 9 * 60, 12 * 60), ScheduleWindow("w2", "doc2", dow, 9 * 60, 10 * 60))
         val (start, end) = TimeOff.range(tomorrow, 1)
         val absences = listOf(DoctorAbsence("x", "doc", start, end, AbsenceKind.Leave, "u"))
@@ -194,7 +195,7 @@ class ParityRulesTest {
 
     @Test fun lockedBlocksAndOwnAppointmentsAreUnavailable() {
         val tomorrow = Dates.today().plusDays(1)
-        val dow = Availability.dayOfWeek(tomorrow)
+        val dow = Weekdays.of(tomorrow)
         val windows = listOf(ScheduleWindow("w1", "doc", dow, 9 * 60, 11 * 60))
         val nine = Dates.at(tomorrow, 540)
         val tenThirty = Dates.at(tomorrow, 630)
@@ -392,10 +393,12 @@ class ParityRulesTest {
     @Test fun badgeAndAlertsAndTypes() {
         assertEquals("9+", NotificationRules.badge(12))
         assertEquals("3", NotificationRules.badge(3))
-        assertTrue(NotificationRules.alertable(note("1", NotificationType.QueueCalledAgain, now)))
-        assertTrue(NotificationRules.alertable(note("1", NotificationType.PatientCheckedIn, now)))
-        assertFalse(NotificationRules.alertable(note("1", NotificationType.AppointmentBooked, now)))
-        assertFalse(NotificationRules.alertable(note("1", NotificationType.QueueCalled, now, read = true)))
+        val doctorHere = listOf(Membership("", "u", MemberRole.Doctor, "d1"))
+        assertTrue(NotificationRules.alertable(note("1", NotificationType.QueueCalledAgain, now), emptyList()))
+        assertTrue(NotificationRules.alertable(note("1", NotificationType.PatientCheckedIn, now), doctorHere))
+        assertFalse(NotificationRules.alertable(note("1", NotificationType.PatientCheckedIn, now), emptyList()))
+        assertFalse(NotificationRules.alertable(note("1", NotificationType.AppointmentBooked, now), doctorHere))
+        assertFalse(NotificationRules.alertable(note("1", NotificationType.QueueCalled, now, read = true), emptyList()))
         assertNull(NotificationType.from("something-new"))
         assertEquals("Just now", NotificationRules.timeLabel(now, now.plusSeconds(20)))
         assertEquals("5 min ago", NotificationRules.timeLabel(now, now.plusSeconds(300)))

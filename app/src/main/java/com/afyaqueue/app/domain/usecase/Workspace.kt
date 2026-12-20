@@ -23,10 +23,18 @@ sealed interface Destination {
 object WorkspaceRules {
     const val PATIENT_KEY = "patient"
 
-    /** Saved choice if still valid; patient when there's nothing else; null = ask. */
+    /**
+     * Saved choice if still valid; patient when there's nothing else; null = ask.
+     * [memberships] are active ones only, so a deactivated workspace is never
+     * restored. When an admin changed the role at the saved hospital (e.g.
+     * Staff → Doctor), the same hospital's membership opens with its new role.
+     */
     fun resolve(memberships: List<Membership>, saved: String?): Workspace? {
         if (memberships.isEmpty() || saved == PATIENT_KEY) return Workspace.Patient
-        return memberships.firstOrNull { it.key == saved }?.let { Workspace.Member(it) }
+        val exact = memberships.firstOrNull { it.key == saved }
+        val sameHospital = saved?.substringAfter(':', "")?.takeIf { it.isNotEmpty() }
+            ?.let { h -> memberships.singleOrNull { it.hospitalId == h } }
+        return (exact ?: sameHospital)?.let { Workspace.Member(it) }
     }
 
     fun destination(

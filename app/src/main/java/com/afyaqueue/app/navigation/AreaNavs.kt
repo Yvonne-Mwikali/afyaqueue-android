@@ -1,24 +1,14 @@
 package com.afyaqueue.app.navigation
 
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material.icons.rounded.Dashboard
-import androidx.compose.material.icons.rounded.EditCalendar
-import androidx.compose.material.icons.rounded.FormatListNumbered
-import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.MedicalServices
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.PhoneInTalk
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Today
-import androidx.compose.material.icons.rounded.SupervisorAccount
-import androidx.compose.material3.Scaffold
+import com.afyaqueue.app.ui.common.AreaViewModelScope
+import com.afyaqueue.app.AfyaLog
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
@@ -32,6 +22,9 @@ import com.afyaqueue.app.ui.admin.adminGraph
 import com.afyaqueue.app.ui.common.AreaChrome
 import com.afyaqueue.app.ui.common.accountIdentity
 import com.afyaqueue.app.ui.common.container
+import com.afyaqueue.app.ui.components.FloatingBar
+import com.afyaqueue.app.ui.components.LocalFloatingBar
+import com.afyaqueue.app.ui.theme.Mdi
 import com.afyaqueue.app.ui.doctor.doctorGraph
 import com.afyaqueue.app.ui.patient.AskNotificationPermissionOnce
 import com.afyaqueue.app.ui.patient.PatientRoutes
@@ -99,27 +92,73 @@ private fun chromeFor(nav: NavHostController, profileRoute: String): AreaChrome 
     )
 }
 
+/**
+ * An area's frame: its NavHost fills the screen and the cradle bar floats
+ * over it on the tab routes (content scrolls behind the bar, which screens
+ * clear via [LocalFloatingBar]).
+ */
+@Composable
+private fun AreaFrame(
+    nav: NavHostController,
+    start: String,
+    left: List<Tab>,
+    center: Tab,
+    right: List<Tab>,
+    style: CradleStyle,
+    alsoOn: Set<String> = emptySet(),
+    graph: androidx.navigation.NavGraphBuilder.() -> Unit,
+) {
+    val routes = (left + center + right).map { it.route }.toSet() + alsoOn
+    val transitions = androidx.compose.runtime.remember(routes) { AreaTransitions(routes) }
+    // TEMPORARY diagnostics: one line per destination change (spots duplicate pushes).
+    androidx.compose.runtime.DisposableEffect(nav) {
+        val listener = androidx.navigation.NavController.OnDestinationChangedListener { controller, destination, _ ->
+            AfyaLog.d("nav", "destination=${destination.route} previous=${controller.previousBackStackEntry?.destination?.route}")
+        }
+        nav.addOnDestinationChangedListener(listener)
+        onDispose { nav.removeOnDestinationChangedListener(listener) }
+    }
+    // Tabs share this area's ViewModels (one set of live queries); cleared when the area goes.
+    AreaViewModelScope {
+    CompositionLocalProvider(LocalFloatingBar provides FloatingBar(routes)) {
+        Box(Modifier.fillMaxSize()) {
+            NavHost(
+                nav, start, Modifier.fillMaxSize(),
+                enterTransition = transitions.enter,
+                exitTransition = transitions.exit,
+                popEnterTransition = transitions.popEnter,
+                popExitTransition = transitions.popExit,
+                builder = graph,
+            )
+            CradleTabBar(nav, left, center, right, style, Modifier.align(Alignment.BottomCenter), alsoOn)
+        }
+    }
+    }
+}
+
 @Composable
 fun PatientNav() {
     val nav = rememberNavController()
     OpenCenterOnRequest(nav)
     AskNotificationPermissionOnce()
     val chrome = chromeFor(nav, Routes.P_PROFILE)
-    Scaffold(
-        bottomBar = {
-            CradleBottomBar(
-                nav,
-                left = listOf(Tab(Routes.P_HOME, "Home", Icons.Rounded.Home), Tab(Routes.P_APPOINTMENTS, "Appointments", Icons.Rounded.CalendarMonth)),
-                center = Tab(Routes.P_CONTACT, "Contact", Icons.Rounded.PhoneInTalk),
-                right = listOf(Tab(Routes.P_QUEUE, "Queue", Icons.Rounded.Groups), Tab(Routes.P_PROFILE, "Profile", Icons.Rounded.Person)),
-            )
-        },
-        contentWindowInsets = WindowInsets(0),
-    ) { padding ->
-        NavHost(nav, Routes.P_HOME, Modifier.padding(padding)) {
-            patientGraph(nav, chrome)
-            notificationsRoute(nav, Area.Patient)
-        }
+    AreaFrame(
+        nav, Routes.P_HOME,
+        left = listOf(
+            Tab(Routes.P_HOME, "Home", Mdi.HomeOutline, Mdi.Home),
+            Tab(Routes.P_APPOINTMENTS, "Appointments", Mdi.CalendarMonthOutline, Mdi.CalendarMonth),
+        ),
+        center = Tab(Routes.P_CONTACT, "Contact", Mdi.PhoneInTalk),
+        right = listOf(
+            Tab(Routes.P_QUEUE, "Queue", Mdi.AccountGroupOutline, Mdi.AccountGroup),
+            Tab(Routes.P_PROFILE, "Profile", Mdi.AccountOutline, Mdi.Account),
+        ),
+        style = CradleStyle.Patient,
+        // Services is a hidden tab in the reference: the bar stays, no tab lit.
+        alsoOn = setOf(PatientRoutes.SERVICES),
+    ) {
+        patientGraph(nav, chrome)
+        notificationsRoute(nav, Area.Patient)
     }
 }
 
@@ -129,22 +168,22 @@ fun StaffNav(membership: Membership, isAdmin: Boolean) {
     val nav = rememberNavController()
     OpenCenterOnRequest(nav)
     val chrome = chromeFor(nav, Routes.S_SETTINGS)
-    Scaffold(
-        bottomBar = {
-            CradleBottomBar(
-                nav,
-                left = listOf(Tab(Routes.S_HOME, "Overview", Icons.Rounded.Dashboard), Tab(Routes.S_PATIENTS, "Patients", Icons.Rounded.SupervisorAccount)),
-                center = Tab(Routes.S_QUEUE, "Queue", Icons.Rounded.FormatListNumbered),
-                right = listOf(Tab(Routes.S_SERVICES, "Services", Icons.Rounded.MedicalServices), Tab(Routes.S_SETTINGS, "Settings", Icons.Rounded.Settings)),
-            )
-        },
-        contentWindowInsets = WindowInsets(0),
-    ) { padding ->
-        NavHost(nav, Routes.S_HOME, Modifier.padding(padding)) {
-            staffGraph(nav, membership, isAdmin, chrome)
-            if (isAdmin) adminGraph(nav, membership)
-            notificationsRoute(nav, Area.Staff)
-        }
+    AreaFrame(
+        nav, Routes.S_HOME,
+        left = listOf(
+            Tab(Routes.S_HOME, "Overview", Mdi.ViewDashboardOutline, Mdi.ViewDashboard),
+            Tab(Routes.S_PATIENTS, "Patients", Mdi.AccountMultipleOutline, Mdi.AccountMultiple),
+        ),
+        center = Tab(Routes.S_QUEUE, "Queue", Mdi.FormatListNumbered),
+        right = listOf(
+            Tab(Routes.S_SERVICES, "Services", Mdi.MedicalBag),
+            Tab(Routes.S_SETTINGS, "Settings", Mdi.CogOutline, Mdi.Cog),
+        ),
+        style = CradleStyle.Staff,
+    ) {
+        staffGraph(nav, membership, isAdmin, chrome)
+        if (isAdmin) adminGraph(nav, membership)
+        notificationsRoute(nav, Area.Staff)
     }
 }
 
@@ -153,20 +192,17 @@ fun DoctorNav(membership: Membership) {
     val nav = rememberNavController()
     OpenCenterOnRequest(nav)
     val chrome = chromeFor(nav, Routes.D_PROFILE)
-    Scaffold(
-        bottomBar = {
-            CradleBottomBar(
-                nav,
-                left = listOf(Tab(Routes.D_TODAY, "Today", Icons.Rounded.Today), Tab(Routes.D_SCHEDULE, "Schedule", Icons.Rounded.EditCalendar)),
-                center = Tab(Routes.D_QUEUE, "My Queue", Icons.Rounded.FormatListNumbered),
-                right = listOf(Tab(Routes.D_PROFILE, "Profile", Icons.Rounded.Person)),
-            )
-        },
-        contentWindowInsets = WindowInsets(0),
-    ) { padding ->
-        NavHost(nav, Routes.D_TODAY, Modifier.padding(padding)) {
-            doctorGraph(nav, membership, chrome)
-            notificationsRoute(nav, Area.Doctor)
-        }
+    AreaFrame(
+        nav, Routes.D_TODAY,
+        left = listOf(
+            Tab(Routes.D_TODAY, "Today", Mdi.CalendarTodayOutline, Mdi.CalendarToday),
+            Tab(Routes.D_SCHEDULE, "Schedule", Mdi.CalendarClockOutline, Mdi.CalendarClock),
+        ),
+        center = Tab(Routes.D_QUEUE, "My Queue", Mdi.FormatListNumbered),
+        right = listOf(Tab(Routes.D_PROFILE, "Profile", Mdi.AccountOutline, Mdi.Account)),
+        style = CradleStyle.Doctor,
+    ) {
+        doctorGraph(nav, membership, chrome)
+        notificationsRoute(nav, Area.Doctor)
     }
 }

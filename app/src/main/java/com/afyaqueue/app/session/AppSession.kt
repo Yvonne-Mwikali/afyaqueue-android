@@ -1,5 +1,6 @@
 package com.afyaqueue.app.session
 
+import com.afyaqueue.app.AfyaLog
 import com.afyaqueue.app.data.prefs.DevicePreferences
 import com.afyaqueue.app.data.repository.AuthRepository
 import com.afyaqueue.app.data.repository.HospitalRepository
@@ -103,6 +104,7 @@ class AppSession(
             auth.user.collect { user ->
                 val previousUid = _state.value.user?.id
                 if (user?.id != previousUid || _state.value.restoring) {
+                    AfyaLog.d("session", "auth user changed signedIn=${user != null} uid=${user?.id}")
                     userJobs.forEach { it.cancel() }
                     _state.value = SessionState(restoring = false, user = user)
                     if (user != null) startFor(user)
@@ -129,9 +131,15 @@ class AppSession(
             val recent = prefs.recentHospitals(uid)
             val resolved = WorkspaceRules.resolve(mine, saved)
             val patientHospital = list.firstOrNull { it.id == savedHospital } ?: list.singleOrNull()
+            AfyaLog.d(
+                "session",
+                "restore workspace saved=$saved resolved=${resolved?.let { if (it is Workspace.Member) it.membership.key else "patient" }} " +
+                    "hospital saved=$savedHospital restored=${patientHospital?.id} active=${list.size} memberships=${mine.size}",
+            )
             // The interaction link patient rules need; created when first used.
             if (patientHospital != null && resolved == Workspace.Patient) {
                 runCatching { hospitals.joinAsPatient(patientHospital.id, uid) }
+                    .onFailure { AfyaLog.d("session", "joinAsPatient failed ${AfyaLog.describe(it)}") }
             }
             _state.update { s ->
                 if (s.user?.id != uid) return@update s
@@ -150,21 +158,33 @@ class AppSession(
             }
         }
 
-        fun fail() = _state.update { if (it.user?.id == uid) it.copy(error = true) else it }
+        fun fail(step: String, e: Throwable) {
+            AfyaLog.d("session", "$step failed ${AfyaLog.describe(e)}")
+            _state.update { if (it.user?.id == uid) it.copy(error = true) else it }
+        }
 
         userJobs = listOf(
             scope.launch {
-                runCatching { hospitals.listActive() }.onSuccess { active = it; settle() }.onFailure { fail() }
+                runCatching { hospitals.listActive() }
+                    .onSuccess { AfyaLog.d("session", "hospitals loaded count=${it.size}"); active = it; runCatching { settle() }.onFailure { e -> fail("settle", e) } }
+                    .onFailure { fail("hospitals", it) }
             },
             scope.launch {
-                hospitals.watchMemberships(uid).catch { fail() }.collect { memberships = it; runCatching { settle() }.onFailure { fail() } }
+                hospitals.watchMemberships(uid).catch { fail("memberships", it) }.collect {
+                    AfyaLog.d("session", "memberships loaded count=${it.size}")
+                    memberships = it
+                    runCatching { settle() }.onFailure { e -> fail("settle", e) }
+                }
             },
             scope.launch {
-                profiles.watch(uid).catch { }.collect { p -> _state.update { if (it.user?.id == uid) it.copy(profile = p) else it } }
+                profiles.watch(uid).catch { AfyaLog.d("session", "profile failed ${AfyaLog.describe(it)}") }.collect { p ->
+                    AfyaLog.d("session", "profile loaded exists=${p != null}")
+                    _state.update { if (it.user?.id == uid) it.copy(profile = p) else it }
+                }
             },
             scope.launch {
                 if (user.email.isNotBlank()) {
-                    hospitals.watchMyInvites(user.email).catch { emit(emptyList()) }
+                    hospitals.watchMyInvites(user.email).catch { AfyaLog.d("session", "invites failed ${AfyaLog.describe(it)}"); emit(emptyList()) }
                         .collect { list -> _state.update { if (it.user?.id == uid) it.copy(invites = list) else it } }
                 }
             },
